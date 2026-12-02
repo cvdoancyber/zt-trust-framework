@@ -1,0 +1,36 @@
+## Bộ rule auditd tương đương phạm vi giám sát của ztagent (dùng làm đối chứng hiệu năng)
+## Nạp: auditctl -D && auditctl -R auditd-zt-compare.rules
+-D
+-b 8192
+-f 1
+## Tiến trình
+-a always,exit -F arch=b64 -S execve,execveat -k zt_exec
+## Tệp nhạy cảm (tương đương watch_paths)
+-w /etc/shadow -p rwa -k zt_cred
+-w /etc/gshadow -p rwa -k zt_cred
+-w /etc/passwd -p wa -k zt_acct
+-w /etc/group -p wa -k zt_acct
+-w /etc/sudoers -p wa -k zt_priv
+-w /etc/sudoers.d/ -p wa -k zt_priv
+-w /etc/ld.so.preload -p wa -k zt_preload
+-w /etc/cron.d/ -p wa -k zt_cron
+-w /etc/crontab -p wa -k zt_cron
+-w /var/spool/cron/ -p wa -k zt_cron
+-w /etc/systemd/system/ -p wa -k zt_systemd
+-w /etc/pam.d/ -p wa -k zt_pam
+-w /etc/ssh/sshd_config -p wa -k zt_ssh
+-w /root/.ssh/ -p rwa -k zt_ssh
+-w /var/log/ -p wa -k zt_log
+-w /boot/ -p wa -k zt_boot
+## Mạng
+-a always,exit -F arch=b64 -S connect -k zt_net
+-a always,exit -F arch=b64 -S bind -k zt_net
+## Đặc quyền, nhân, chống phân tích
+-a always,exit -F arch=b64 -S setuid,setreuid,setresuid -k zt_priv
+-a always,exit -F arch=b64 -S fchmodat -F a2&06000 -k zt_suid
+-a always,exit -F arch=b64 -S chmod,fchmod -F a1&06000 -k zt_suid
+-a always,exit -F arch=b64 -S init_module,finit_module -k zt_module
+-a always,exit -F arch=b64 -S ptrace -k zt_ptrace
+-a always,exit -F arch=b64 -S memfd_create -k zt_memfd
+-a always,exit -F arch=b64 -S bpf -k zt_bpf
+-a always,exit -F arch=b64 -S kill -k zt_kill

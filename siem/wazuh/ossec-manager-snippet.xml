@@ -1,0 +1,37 @@
+<!--
+  Thêm vào /var/ossec/etc/ossec.conf trên WAZUH MANAGER (bên trong <ossec_config>),
+  sau đó: systemctl restart wazuh-manager
+
+  zt-isolate : cô lập mạng nút khi nhận rule 110025 (Trust Score nút xuống ISOLATE),
+               tự gỡ sau <timeout> giây (lệnh "delete" được gửi tới script).
+  zt-kill    : dừng cây tiến trình được nêu trong cảnh báo nghiêm trọng (reverse shell,
+               fileless, khai thác nhân).
+-->
+<command>
+  <name>zt-isolate</name>
+  <executable>zt-response.py</executable>
+  <extra_args>isolate</extra_args>
+  <timeout_allowed>yes</timeout_allowed>
+</command>
+
+<command>
+  <name>zt-kill</name>
+  <executable>zt-response.py</executable>
+  <extra_args>kill</extra_args>
+  <timeout_allowed>no</timeout_allowed>
+</command>
+
+<active-response>
+  <disabled>no</disabled>
+  <command>zt-isolate</command>
+  <location>local</location>
+  <rules_id>110025</rules_id>
+  <timeout>3600</timeout>
+</active-response>
+
+<active-response>
+  <disabled>no</disabled>
+  <command>zt-kill</command>
+  <location>local</location>
+  <rules_id>110102,110103,110104</rules_id>
+</active-response>

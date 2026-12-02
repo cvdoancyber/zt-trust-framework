@@ -1,0 +1,28 @@
+# Filebeat 8.x - chuyển bản ghi ztagent lên Elastic Security (phương án thay thế Wazuh)
+# Cài: /etc/filebeat/filebeat.yml ; trước đó nạp ingest pipeline (ingest-pipeline.json):
+#   curl -u elastic:$PASS -X PUT "https://ELASTIC:9200/_ingest/pipeline/ztagent" \
+#        -H 'Content-Type: application/json' -d @ingest-pipeline.json --cacert ca.crt
+filebeat.inputs:
+  - type: filestream
+    id: ztagent-alerts
+    enabled: true
+    paths:
+      - /var/log/ztagent/alerts.json
+    parsers:
+      - ndjson:
+          target: ""
+          overwrite_keys: true
+          add_error_key: true
+    pipeline: ztagent
+
+processors:
+  - add_host_metadata: ~
+
+output.elasticsearch:
+  hosts: ["https://ELASTIC_HOST:9200"]
+  username: "elastic"
+  password: "${ES_PASSWORD}"          # đặt bằng: filebeat keystore add ES_PASSWORD
+  ssl.certificate_authorities: ["/etc/filebeat/certs/http_ca.crt"]
+
+setup.kibana:
+  host: "https://KIBANA_HOST:5601"

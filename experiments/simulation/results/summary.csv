@@ -1,0 +1,7 @@
+scenario,events,alerts,min_host_trust,min_user_trust,host_monitor_s,user_monitor_s,host_restrict_s,user_restrict_s,host_isolate_s,user_isolate_s
+benign,550,8,90.0,100.0,,,,,,
+admin,453,24,63.2,47.0,,,,,,
+webshell,355,27,0.0,100.0,4.2,,4.2,,4.2,
+webshell_slow,379,27,0.1,100.0,4.2,,4.2,,4.2,
+insider,416,17,57.0,37.2,603.7,3.7,3003.7,1203.7,,3003.7
+fileless,354,15,24.3,23.0,3.7,3.7,3.7,3.7,33.7,33.7

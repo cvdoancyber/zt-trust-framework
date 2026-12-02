@@ -1,0 +1,24 @@
+{
+  "_comment": "Đoạn cần CHÈN vào /etc/filebeat/wazuh-template.json trên Wazuh server, bên trong mappings.properties.data.properties, để các trường số của ztagent được lưu dạng float (mặc định bộ giải mã JSON của Wazuh lưu thành chuỗi). Sau đó: systemctl stop filebeat; filebeat setup --index-management -E output.logstash.enabled=false; systemctl start filebeat. Chỉ index tạo SAU thay đổi (index ngày hôm sau) mới có kiểu mới.",
+  "zt": {
+    "properties": {
+      "risk": { "type": "float" },
+      "risk_indicators": { "type": "float" },
+      "risk_anomaly": { "type": "float" },
+      "risk_transient": { "type": "float" },
+      "risk_persistent": { "type": "float" },
+      "base": { "type": "float" },
+      "context": { "type": "float" },
+      "anomaly": { "type": "float" },
+      "posture": { "type": "float" },
+      "entity_trust": { "type": "float" },
+      "trust": {
+        "properties": {
+          "host": { "type": "float" },
+          "user": { "type": "float" },
+          "process": { "type": "float" }
+        }
+      }
+    }
+  }
+}

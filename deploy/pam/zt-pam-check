@@ -1,0 +1,69 @@
+#!/usr/bin/python3
+"""Điểm thực thi chính sách (PEP) cho PAM: cho phép/từ chối theo Trust Score của ztagent.
+
+Cài: /usr/local/sbin/zt-pam-check (install.sh đã làm). Kích hoạt cho sudo, thêm vào ĐẦU
+/etc/pam.d/sudo (giữ một phiên root khác mở khi thử nghiệm!):
+    auth requisite pam_exec.so quiet /usr/local/sbin/zt-pam-check
+Biến môi trường (pam_exec cung cấp): PAM_USER, PAM_SERVICE, PAM_RHOST, PAM_TYPE.
+Cấu hình qua /etc/ztagent/pam.conf (tùy chọn, dạng KEY=VALUE):
+    MIN_TRUST=60        # ngưỡng Trust Score hiệu dụng tối thiểu (min(T_nút, T_người_dùng))
+    FAIL_CLOSED=0       # 1: từ chối nếu không liên lạc được agent (an toàn hơn, rủi ro khóa máy)
+    URL=http://127.0.0.1:8787
+Mã thoát: 0 = cho phép, 1 = từ chối.
+"""
+import json
+import os
+import sys
+import syslog
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+def conf():
+    c = {"MIN_TRUST": "60", "FAIL_CLOSED": "0", "URL": "http://127.0.0.1:8787"}
+    try:
+        for line in open("/etc/ztagent/pam.conf", encoding="utf-8"):
+            if "=" in line and not line.lstrip().startswith("#"):
+                k, v = line.strip().split("=", 1)
+                c[k.strip()] = v.strip()
+    except OSError:
+        pass
+    return c
+
+
+def main():
+    c = conf()
+    user = os.environ.get("PAM_USER", "")
+    service = os.environ.get("PAM_SERVICE", "")
+    q = urllib.parse.urlencode({"user": user, "service": service, "min": c["MIN_TRUST"]})
+    syslog.openlog("zt-pam-check", 0, syslog.LOG_AUTHPRIV)
+    try:
+        with urllib.request.urlopen(f"{c['URL']}/authz?{q}", timeout=2) as r:
+            body = json.loads(r.read() or b"{}")
+            syslog.syslog(syslog.LOG_INFO, f"allow user={user} service={service} T={body.get('effective')}")
+            return 0
+    except urllib.error.HTTPError as e:
+        if e.code == 403:
+            try:
+                body = json.loads(e.read() or b"{}")
+            except ValueError:
+                body = {}
+            msg = (f"deny user={user} service={service} T_eff={body.get('effective')} "
+                   f"(T_host={body.get('host')}, T_user={body.get('user')}) < {c['MIN_TRUST']}")
+            syslog.syslog(syslog.LOG_WARNING, msg)
+            sys.stderr.write("Truy cập bị từ chối bởi chính sách Zero Trust (Trust Score thấp). "
+                             "Liên hệ SOC.\n")
+            return 1
+        err = f"HTTP {e.code}"
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        err = str(e)
+    if c["FAIL_CLOSED"] == "1":
+        syslog.syslog(syslog.LOG_ERR, f"deny (fail-closed): không liên lạc được ztagent: {err}")
+        return 1
+    syslog.syslog(syslog.LOG_WARNING, f"allow (fail-open): không liên lạc được ztagent: {err}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

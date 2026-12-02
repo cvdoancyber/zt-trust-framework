@@ -1,0 +1,19 @@
+{
+  "description": "ztagent -> ECS: đặt @timestamp, tách MITRE ATT&CK thành mảng threat.*",
+  "processors": [
+    { "date": { "field": "timestamp", "formats": ["ISO8601"], "target_field": "@timestamp", "ignore_failure": true } },
+    { "set": { "field": "event.module", "value": "ztagent" } },
+    { "set": { "field": "event.dataset", "value": "ztagent.{{{zt.kind}}}", "ignore_empty_value": true } },
+    { "split": { "field": "zt.mitre", "target_field": "threat.technique.id", "separator": ",",
+                 "if": "ctx.zt?.mitre != null && ctx.zt.mitre != ''", "ignore_missing": true } },
+    { "split": { "field": "zt.tactics", "target_field": "threat.tactic.name", "separator": ",",
+                 "if": "ctx.zt?.tactics != null && ctx.zt.tactics != ''", "ignore_missing": true } },
+    { "set": { "field": "threat.framework", "value": "MITRE ATT&CK", "if": "ctx.threat != null" } },
+    { "convert": { "field": "zt.trust.host", "type": "float", "ignore_missing": true } },
+    { "convert": { "field": "zt.risk", "type": "float", "ignore_missing": true } },
+    { "remove": { "field": "timestamp", "ignore_missing": true } }
+  ],
+  "on_failure": [
+    { "set": { "field": "error.message", "value": "{{ _ingest.on_failure_message }}" } }
+  ]
+}

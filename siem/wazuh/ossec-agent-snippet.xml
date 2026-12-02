@@ -1,0 +1,14 @@
+<!--
+  Thêm vào /var/ossec/etc/ossec.conf trên NÚT LINUX ĐƯỢC GIÁM SÁT (Wazuh agent),
+  bên trong <ossec_config>, rồi: systemctl restart wazuh-agent
+  Wazuh logcollector đọc tệp NDJSON do ztagent ghi và chuyển lên manager.
+-->
+<localfile>
+  <log_format>json</log_format>
+  <location>/var/log/ztagent/alerts.json</location>
+</localfile>
+
+<!-- Bảo đảm active response được bật trên agent (mặc định là bật) -->
+<active-response>
+  <disabled>no</disabled>
+</active-response>

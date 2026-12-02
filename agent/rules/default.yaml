@@ -1,0 +1,687 @@
+# =====================================================================
+#  Bộ rule mặc định của ztagent - ánh xạ MITRE ATT&CK Enterprise (Linux), phiên bản v20
+#  Lưu ý v20: tactic "Defense Evasion" (TA0005) đổi tên thành "Stealth"; tactic mới
+#  "Defense Impairment" (TA0112) chứa T1685 Disable or Modify Tools (thay T1562.001),
+#  T1685.006 Clear Linux or Mac System Logs (thay T1070.002), T1690 Prevent Command History
+#  Logging. Danh sách mitre giữ thêm ID cũ để tương thích với cơ sở MITRE của Wazuh 4.x.
+#  Thang trọng số: info 0.05 | low 0.15-0.3 | medium 0.4-0.55 | high 0.6-0.8 | critical 0.85-1.0
+#  persistent: true -> 50% rủi ro (rho) không tự suy giảm, cần SOC xác nhận (POST /ack)
+#  Cú pháp vị từ: xem PREDICATE_DOC trong ztagent/rules.py
+# =====================================================================
+lists:
+  shells: &shells [sh, bash, dash, zsh, ksh, ash, busybox, fish, tcsh, csh, rbash]
+  interpreters: &interpreters ["python*", "perl*", "ruby*", "php*", node, nodejs, lua, "lua5*", "tclsh*"]
+  nettools: &nettools [nc, ncat, netcat, nc.openbsd, nc.traditional, socat, telnet]
+  sysdirs: &sysdirs [/usr/, /bin/, /sbin/, /lib/, /lib64/]
+  downloaders: &downloaders [curl, wget, fetch, aria2c, tftp, ftp, axel]
+  recon: &recon [id, whoami, uname, hostname, ifconfig, ip, netstat, ss, ps, w, who, last,
+                 lsb_release, getent, groups, arp, route, lscpu, lsmod]
+  web_parents: &web_parents [nginx, apache2, httpd, lighttpd, caddy, "php-fpm*", "php-cgi*",
+                             fcgiwrap, sh, bash, dash]
+  shadow_readers: &shadow_readers [unix_chkpwd, passwd, chpasswd, chage, useradd, usermod, userdel,
+                   groupadd, groupmod, groupdel, gpasswd, pwck, grpck, pwconv, grpconv, pwunconv,
+                   grpunconv, vipw, vigr, sshd, sshd-session, sshd-auth, login, su, sudo, sudoedit,
+                   cron, crond, newgrp, polkit-agent-helper-1, gdm-session-worker, chfn, chsh,
+                   newusers, expiry, atd, saslauthd, lightdm, systemd-homed, systemd-userwork,
+                   systemd-sysusers, accounts-daemon]
+  account_tools: &account_tools [useradd, usermod, userdel, groupadd, groupmod, groupdel, passwd,
+                  chpasswd, chage, chfn, chsh, gpasswd, newusers, vipw, vigr, pwconv, pwunconv,
+                  grpconv, grpunconv, systemd-sysusers, adduser, deluser, addgroup, delgroup,
+                  accounts-daemon, systemd-homed]
+  setuid_ok: &setuid_ok [sudo, sudoedit, su, passwd, newgrp, chsh, chfn, gpasswd, mount, umount,
+              pkexec, fusermount, fusermount3, ssh-keysign, Xorg.wrap, Xorg, polkit-agent-he,
+              polkit-agent-helper-1, at, dbus-daemon-lau, dbus-daemon-launch-helper,
+              chrome-sandbox, snap-confine, ping, ping6, traceroute6, mtr-packet, ntfs-3g,
+              unix_chkpwd, crontab, expiry, chage, staprun, pppd, lxc-user-nic, newuidmap,
+              newgidmap, ksu, doas, userhelper]
+  debuggers: &debuggers [gdb, strace, ltrace, lldb, perf, valgrind, rr, crash, systemd-coredump,
+              dotnet-dump, py-spy, gcore, criu, bpftrace]
+  log_managers: &log_managers [logrotate, savelog, systemd-journald, journalctl, systemd-tmpfiles,
+                 rsyslogd, syslog-ng, "unattended-upgr*", cloud-init, "wazuh-*", filebeat,
+                 "sssd*", fail2ban-server, nginx, apache2, httpd, mysqld, mariadbd, postgres,
+                 snapd, packagekitd, auditd, sadc, Xorg, "gdm*", lightdm]
+
+rules:
+  # ------------------------------------------------------------- THỰC THI (exec)
+  - id: ZT-EXE-001
+    name: Shell được sinh trong cây dịch vụ mạng (nghi web shell/RCE)
+    event: exec
+    weight: 0.75
+    mitre: [T1505.003, T1059.004]
+    tactic: persistence
+    match: {name: *shells, lineage_tag: network_service}
+    except:
+      - {parent_name: ["php*"], cmdline_re: "^(/bin/)?sh -c (/usr/sbin/sendmail|/usr/lib/sendmail)"}
+
+  - id: ZT-EXE-002
+    name: Lệnh trinh sát chạy trong cây dịch vụ mạng
+    event: exec
+    weight: 0.5
+    mitre: [T1082, T1033]
+    tactic: discovery
+    match: {name: *recon, lineage_tag: network_service}
+
+  - id: ZT-EXE-003
+    name: Trình thông dịch chạy mã nội tuyến trong cây dịch vụ mạng
+    event: exec
+    weight: 0.6
+    mitre: [T1059.006, T1059]
+    tactic: execution
+    match: {comm: *interpreters, lineage_tag: network_service, cmdline_re: "\\s-(c|e|r)\\s"}
+
+  - id: ZT-EXE-004
+    name: Thực thi tệp từ thư mục tạm (/tmp, /var/tmp)
+    event: exec
+    weight: 0.45
+    mitre: [T1036]
+    tactic: stealth
+    match: {exe_prefix: [/tmp/, /var/tmp/]}
+    except:
+      - {lineage_tag: package_manager}
+      - {ancestor: [dpkg, apt, apt-get, snapd, pip, pip3, npm, cargo, make, cmake, gcc, cc, go,
+                    rustc, mkinitramfs, update-initramfs, dkms, configure]}
+
+  - id: ZT-EXE-005
+    name: Thực thi tệp từ bộ nhớ chia sẻ (/dev/shm)
+    event: exec
+    weight: 0.7
+    mitre: [T1036]
+    tactic: stealth
+    match: {exe_prefix: [/dev/shm/, /run/shm/]}
+
+  - id: ZT-EXE-006
+    name: Thực thi không tệp (memfd hoặc /proc/self/fd)
+    event: exec
+    weight: 0.95
+    mitre: [T1620]
+    tactic: stealth
+    persistent: true
+    match_any:
+      - {exe_re: "^/(proc/(self|\\d+)/fd|dev/fd)/\\d+"}
+      - {exe_prefix: ["memfd:", "/memfd:"]}
+
+  - id: ZT-EXE-007
+    name: Dòng lệnh reverse shell
+    event: exec
+    weight: 0.9
+    mitre: [T1059.004]
+    tactic: execution
+    persistent: true
+    match_any:
+      - {cmdline_re: "/dev/(tcp|udp)/"}
+      - {name: *nettools, cmdline_re: "\\s-(e|c)\\s|--exec|--sh-exec|exec:|EXEC:"}
+      - {comm: *interpreters, cmdline_re: "socket.*(connect|fsockopen|TCPSocket|Socket::INET)|pty\\.spawn|subprocess.*(/bin/sh|/bin/bash)"}
+      - {cmdline_re: "mkfifo\\s+\\S+.*(nc|ncat|netcat|telnet)\\s"}
+
+  - id: ZT-EXE-008
+    name: Tải script từ mạng và chạy trực tiếp bằng shell
+    event: exec
+    weight: 0.7
+    mitre: [T1105, T1059.004]
+    tactic: execution
+    match: {name: *shells, cmdline_re: "(curl|wget)[^|;]*\\|\\s*(sudo\\s+)?(ba|da|z|k)?sh\\b"}
+
+  - id: ZT-EXE-009
+    name: Giải mã base64 rồi thực thi
+    event: exec
+    weight: 0.6
+    mitre: [T1140, T1027]
+    tactic: stealth
+    match: {name: *shells, cmdline_re: "base64\\s+(-d|--decode)[^|]*\\|\\s*(ba|da|z)?sh|echo\\s+[A-Za-z0-9+/=]{40,}\\s*\\|\\s*base64"}
+
+  - id: ZT-EXE-010
+    name: Xóa hoặc vô hiệu hóa lịch sử lệnh
+    event: exec
+    weight: 0.6
+    mitre: [T1070.003, T1690, T1562.003]
+    tactic: stealth
+    match_any:
+      - {cmdline_re: "history\\s+-c|unset\\s+HISTFILE|HISTFILE=/dev/null|HISTSIZE=0|HISTFILESIZE=0"}
+      - {name: [ln], cmdline_re: "/dev/null.*\\.(bash|zsh)_history|\\.(bash|zsh)_history.*/dev/null"}
+      - {name: [rm, shred, truncate], cmdline_re: "\\.(bash|zsh|sh)_history"}
+
+  - id: ZT-EXE-011
+    name: Công cụ đánh cắp/bẻ khóa thông tin xác thực
+    event: exec
+    weight: 0.8
+    mitre: [T1003, T1110.002]
+    tactic: credential-access
+    match_any:
+      - {name: [mimipenguin, "mimipenguin*", lazagne, "laZagne*", john, hashcat, unshadow]}
+      - {cmdline_re: "(?i)(mimipenguin|lazagne|unshadow\\s)"}
+
+  - id: ZT-EXE-012
+    name: Script dò tìm lỗ hổng leo thang đặc quyền
+    event: exec
+    weight: 0.65
+    mitre: [T1082, T1068]
+    tactic: discovery
+    match_any:
+      - {name: ["linpeas*", "linenum*", "LinEnum*", "pspy*", "lse.sh", "les.sh", "linux-exploit-suggester*"]}
+      - {cmdline_re: "(?i)(linpeas|linenum|pspy(32|64)?\\b|linux-exploit-suggester|lse\\.sh)"}
+
+  - id: ZT-EXE-013
+    name: Tạo hoặc sửa tài khoản người dùng
+    event: exec
+    weight: 0.3
+    mitre: [T1136.001, T1098]
+    tactic: persistence
+    match: {name: [useradd, adduser, usermod, userdel, deluser, chpasswd, groupadd, gpasswd]}
+    except: [{lineage_tag: package_manager}]
+
+  - id: ZT-EXE-014
+    name: Thêm tài khoản vào nhóm quản trị
+    event: exec
+    weight: 0.7
+    mitre: [T1098]
+    tactic: privilege-escalation
+    persistent: true
+    match_any:
+      - {name: [usermod], cmdline_re: "-[a-zA-Z]*G\\s*\\S*(sudo|wheel|admin|root|adm)\\b"}
+      - {name: [gpasswd], cmdline_re: "-a\\s+\\S+\\s+(sudo|wheel|admin|root)\\b"}
+      - {name: [adduser], cmdline_re: "\\s\\S+\\s+(sudo|wheel|admin)\\s*$"}
+    except: [{lineage_tag: package_manager}]
+
+  - id: ZT-EXE-015
+    name: Vô hiệu hóa công cụ bảo mật hoặc ghi nhật ký
+    event: exec
+    weight: 0.85
+    mitre: [T1685, T1686, T1562.001]
+    tactic: defense-impairment
+    persistent: true
+    match_any:
+      - {name: [systemctl, service], cmdline_re: "(stop|disable|mask|kill)\\s+.*(auditd|apparmor|wazuh|ztagent|falco|osquery|filebeat|elastic-agent|rsyslog|systemd-journald|fail2ban|ufw|firewalld|clamav|falcon)"}
+      - {name: [setenforce], cmdline_re: "\\s(0|Permissive)\\b"}
+      - {name: [ufw], cmdline_re: "\\sdisable\\b"}
+      - {name: [iptables, ip6tables, nft], cmdline_re: "\\s-F\\b|flush\\s+ruleset|-P\\s+INPUT\\s+ACCEPT"}
+      - {name: [auditctl], cmdline_re: "\\s-D\\b|\\s-e\\s*0\\b"}
+      - {name: [aa-teardown, aa-disable]}
+      - {name: [pkill, killall, kill], cmdline_re: "(wazuh|ztagent|auditd|falco|osquery|filebeat)"}
+    except: [{lineage_tag: package_manager}]
+
+  - id: ZT-EXE-016
+    name: Sửa crontab bằng lệnh crontab
+    event: exec
+    weight: 0.3
+    mitre: [T1053.003]
+    tactic: persistence
+    match: {name: [crontab], cmdline_re: "\\s-(e|r)\\b|^crontab\\s+[^-\\s]"}
+
+  - id: ZT-EXE-017
+    name: Giả mạo tên tiến trình nhân ([kworker], ...)
+    event: exec
+    weight: 0.75
+    mitre: [T1036]
+    tactic: stealth
+    match: {cmdline_re: "^\\[[^\\]]+\\]\\s*$"}
+
+  - id: ZT-EXE-018
+    name: Công cụ thoát khỏi container hoặc lạm dụng container đặc quyền
+    event: exec
+    weight: 0.65
+    mitre: [T1611]
+    tactic: privilege-escalation
+    match_any:
+      - {name: [nsenter], cmdline_re: "(-t|--target)\\s*1\\b"}
+      - {name: [docker, podman], cmdline_re: "\\srun\\s.*(--privileged|-v\\s*/:/|--pid=host)"}
+      - {name: [mount], container: true, cmdline_re: "/dev/(sd|vd|nvme|xvd)[a-z0-9]*"}
+
+  - id: ZT-EXE-019
+    name: Nạp module nhân từ tệp ngoài thư mục chuẩn (insmod)
+    event: exec
+    weight: 0.6
+    mitre: [T1547.006]
+    tactic: persistence
+    match: {name: [insmod], cmdline_re: "insmod\\s+(?!/(usr/)?lib/modules/)\\S+"}
+    except: [{lineage_tag: package_manager}]
+
+  - id: ZT-EXE-020
+    name: Thực thi tệp ẩn (tên bắt đầu bằng dấu chấm)
+    event: exec
+    weight: 0.5
+    mitre: [T1564.001]
+    tactic: stealth
+    match: {exe_re: "/\\.[^/]+$"}
+
+  # ------------------------------------------------------------- TỆP (open/unlink/rename/chmod)
+  - id: ZT-FIL-001
+    name: Đọc /etc/shadow bởi tiến trình bất thường (dump thông tin xác thực)
+    event: open
+    weight: 0.85
+    mitre: [T1003.008]
+    tactic: credential-access
+    persistent: true
+    match: {path_re: "^/etc/g?shadow", access: [read]}
+    except:
+      - {name: *shadow_readers, exe_prefix: *sysdirs}
+      - {lineage_tag: package_manager}
+
+  - id: ZT-FIL-002
+    name: Sửa cơ sở dữ liệu tài khoản ngoài công cụ quản lý tài khoản
+    event: [open, rename, unlink]
+    weight: 0.8
+    mitre: [T1136.001, T1098]
+    tactic: persistence
+    persistent: true
+    match: {path_any_re: "^/etc/(passwd|shadow|group|gshadow)$", access: [write, create, trunc, rename, unlink]}
+    except:
+      - {name: *account_tools}
+      - {ancestor: *account_tools}
+      - {lineage_tag: package_manager}
+
+  - id: ZT-FIL-003
+    name: Cơ sở dữ liệu tài khoản được sửa bởi công cụ quản lý tài khoản
+    event: [open, rename]
+    weight: 0.2
+    mitre: [T1136.001]
+    tactic: persistence
+    match: {path_any_re: "^/etc/(passwd|group)$", name: *account_tools}
+    except: [{lineage_tag: package_manager}]
+
+  - id: ZT-FIL-004
+    name: Sửa cấu hình sudoers
+    event: [open, rename, unlink]
+    weight: 0.85
+    mitre: [T1548.003]
+    tactic: privilege-escalation
+    persistent: true
+    match: {path_any_re: "^/etc/sudoers", access: [write, create, trunc, rename, unlink]}
+    except: [{name: [visudo]}, {lineage_tag: package_manager}]
+
+  - id: ZT-FIL-005
+    name: Sửa sudoers bằng visudo
+    event: [open, rename]
+    weight: 0.3
+    mitre: [T1548.003]
+    tactic: privilege-escalation
+    match: {path_any_re: "^/etc/sudoers", name: [visudo]}
+
+  - id: ZT-FIL-006
+    name: Ghi /etc/ld.so.preload (chiếm quyền trình nạp động)
+    event: [open, rename, unlink]
+    weight: 0.95
+    mitre: [T1574.006]
+    tactic: persistence
+    persistent: true
+    match: {path_any_re: "^/etc/ld\\.so\\.preload", access: [write, create, trunc, rename, unlink]}
+
+  - id: ZT-FIL-007
+    name: Sửa cấu hình thư viện động (ld.so.conf)
+    event: [open, rename]
+    weight: 0.6
+    mitre: [T1574.006]
+    tactic: persistence
+    match: {path_any_re: "^/etc/ld\\.so\\.conf", access: [write, create, trunc, rename]}
+    except: [{lineage_tag: package_manager}]
+
+  - id: ZT-FIL-008
+    name: Tạo/sửa tác vụ cron (duy trì truy cập)
+    event: [open, rename]
+    weight: 0.6
+    mitre: [T1053.003]
+    tactic: persistence
+    match: {path_any_re: "^/etc/cron|^/var/spool/cron/", access: [write, create, trunc, rename]}
+    except:
+      - {lineage_tag: package_manager}
+      - {name: [crontab], exe_prefix: *sysdirs}
+
+  - id: ZT-FIL-009
+    name: Tạo/sửa unit systemd (duy trì truy cập)
+    event: [open, rename]
+    weight: 0.6
+    mitre: [T1543.002]
+    tactic: persistence
+    match: {path_any_re: "^(/etc/systemd/system|/usr/lib/systemd/system|/lib/systemd/system)/|/\\.config/systemd/user/", access: [write, create, trunc, rename]}
+    except:
+      - {lineage_tag: package_manager}
+      - {name: [systemctl], exe_prefix: *sysdirs, interactive: true}
+
+  - id: ZT-FIL-010
+    name: Sửa authorized_keys của SSH
+    event: [open, rename]
+    weight: 0.8
+    mitre: [T1098.004]
+    tactic: persistence
+    persistent: true
+    match: {path_any_re: "/\\.ssh/authorized_keys2?$", access: [write, create, trunc, rename]}
+    except:
+      - {lineage_tag: package_manager}
+      - {name: ["ssh-import-id*", cloud-init, google_guest_agent, waagent, amazon-ssm-agent]}
+
+  - id: ZT-FIL-011
+    name: Đọc khóa riêng SSH bởi tiến trình không phải SSH
+    event: open
+    weight: 0.7
+    mitre: [T1552.004]
+    tactic: credential-access
+    match: {path_re: "/\\.ssh/(id_[a-z0-9_]+|[^/]+\\.pem)$|^/etc/ssh/ssh_host_[a-z0-9_]+_key$", access: [read]}
+    except:
+      - {name: [ssh, sshd, sshd-session, sshd-auth, ssh-agent, ssh-add, ssh-keygen, ssh-keysign,
+                scp, sftp, sftp-server, git, rsync, "git-remote-*", ansible, "ansible-*"]}
+      - {lineage_tag: package_manager}
+
+  - id: ZT-FIL-012
+    name: Sửa tệp khởi tạo shell (bashrc/profile)
+    event: [open, rename]
+    weight: 0.45
+    mitre: [T1546.004]
+    tactic: persistence
+    match: {path_any_re: "/\\.(bashrc|bash_profile|profile|zshrc|bash_login|bash_logout)$|^/etc/(profile|bash\\.bashrc|environment)", access: [write, create, trunc, rename]}
+    except: [{lineage_tag: package_manager}, {name: [useradd, adduser]}]
+
+  - id: ZT-FIL-013
+    name: Sửa cấu hình PAM (cửa hậu xác thực)
+    event: [open, rename, unlink]
+    weight: 0.85
+    mitre: [T1556.003]
+    tactic: credential-access
+    persistent: true
+    match: {path_any_re: "^/etc/pam\\.d/|^/etc/security/", access: [write, create, trunc, rename, unlink]}
+    except: [{lineage_tag: package_manager}, {name: [pam-auth-update, authselect, authconfig]}]
+
+  - id: ZT-FIL-014
+    name: Sửa cấu hình máy chủ SSH
+    event: [open, rename]
+    weight: 0.5
+    mitre: [T1556]
+    tactic: persistence
+    match: {path_any_re: "^/etc/ssh/sshd_config", access: [write, create, trunc, rename]}
+    except: [{lineage_tag: package_manager}]
+
+  - id: ZT-FIL-015
+    name: Xóa hoặc làm rỗng nhật ký hệ thống
+    event: [open, unlink, rename]
+    weight: 0.75
+    mitre: [T1685.006, T1070.002]
+    tactic: defense-impairment
+    persistent: true
+    match: {path_any_re: "^/var/log/", access: [trunc, unlink, rename]}
+    except: [{name: *log_managers}, {lineage_tag: package_manager}]
+
+  - id: ZT-FIL-016
+    name: Sửa /boot hoặc thư mục module nhân ngoài trình quản lý gói
+    event: [open, rename, unlink]
+    weight: 0.85
+    mitre: [T1547.006, T1542.003]
+    tactic: persistence
+    persistent: true
+    match: {path_any_re: "^/boot/|^/(usr/)?lib/modules/", access: [write, create, trunc, rename, unlink]}
+    except:
+      - {lineage_tag: package_manager}
+      - {name: [update-initramfs, mkinitramfs, dracut, "grub-*", "update-grub*", depmod, dkms,
+                kernel-install, mkinitcpio, cpio, zstd, gzip, kmod, ldconfig]}
+      - {ancestor: [update-initramfs, dracut, dkms, kernel-install, "grub-*", update-grub]}
+
+  - id: ZT-FIL-017
+    name: Đặt bit SUID/SGID cho tệp
+    event: chmod
+    weight: 0.8
+    mitre: [T1548.001]
+    tactic: privilege-escalation
+    persistent: true
+    match: {mode_any: [suid, sgid]}
+    except: [{lineage_tag: package_manager}]
+
+  - id: ZT-FIL-018
+    name: Truy cập bộ nhớ hệ thống (/dev/mem, /proc/kcore)
+    event: open
+    weight: 0.8
+    mitre: [T1003]
+    tactic: credential-access
+    match: {path_re: "^/(proc/kcore|dev/mem)$"}
+    except: [{name: [dmidecode, "kdump*", crash, makedumpfile, biosdevname]}]
+
+  - id: ZT-FIL-019
+    name: Tạo/sửa rule udev (duy trì truy cập)
+    event: [open, rename]
+    weight: 0.6
+    mitre: [T1546.017]
+    tactic: persistence
+    match: {path_any_re: "^/etc/udev/rules\\.d/", access: [write, create, trunc, rename]}
+    except: [{lineage_tag: package_manager}]
+
+  - id: ZT-FIL-020
+    name: Sửa rc.local hoặc script init.d
+    event: [open, rename]
+    weight: 0.6
+    mitre: [T1037.004]
+    tactic: persistence
+    match: {path_any_re: "^/etc/rc\\.local|^/etc/init\\.d/", access: [write, create, trunc, rename]}
+    except: [{lineage_tag: package_manager}]
+
+  - id: ZT-FIL-021
+    name: Đọc khóa riêng TLS bởi tiến trình bất thường
+    event: open
+    weight: 0.6
+    mitre: [T1552.004]
+    tactic: credential-access
+    match: {path_re: "^/etc/ssl/private/", access: [read]}
+    except:
+      - {name: [nginx, apache2, httpd, haproxy, postfix, smtpd, tlsmgr, dovecot, exim4, slapd,
+                openvpn, "stunnel*", certbot, lighttpd, caddy, mysqld, mariadbd, postgres,
+                "ssl-cert*", update-ca-certificates, vsftpd, proftpd, grafana-server, "wazuh-*",
+                openssl]}
+      - {lineage_tag: package_manager}
+
+  # ------------------------------------------------------------- MẠNG (connect/bind)
+  - id: ZT-NET-001
+    name: Shell mở kết nối mạng ra ngoài (reverse shell)
+    event: connect
+    weight: 0.9
+    mitre: [T1059.004, T1071]
+    tactic: command-and-control
+    persistent: true
+    match: {name: *shells}
+
+  - id: ZT-NET-002
+    name: Công cụ netcat/socat/telnet kết nối ra ngoài
+    event: connect
+    weight: 0.6
+    mitre: [T1095]
+    tactic: command-and-control
+    match: {name: *nettools}
+    except: [{remote: [loopback]}]
+
+  - id: ZT-NET-003
+    name: Trình thông dịch do web server sinh ra kết nối Internet
+    event: connect
+    weight: 0.55
+    mitre: [T1071]
+    tactic: command-and-control
+    match: {comm: *interpreters, lineage_tag: network_service, remote: [public], parent_name: *web_parents}
+    except: [{comm: ["php-fpm*", "php-cgi*"]}]
+
+  - id: ZT-NET-004
+    name: Kết nối Internet tới cổng không chuẩn
+    event: connect
+    weight: 0.3
+    mitre: [T1571]
+    tactic: command-and-control
+    match:
+      remote: [public]
+      dport_not: [21, 22, 25, 53, 80, 88, 110, 123, 143, 389, 443, 465, 587, 636, 853, 873, 993,
+                  995, 1194, 1514, 1515, 3306, 5044, 5222, 5228, 5432, 5671, 5672, 6379, 8080,
+                  8443, 9200, 9243, 9418, 11371, 27017, 51820, 55000]
+    except:
+      - {name: [chrome, "chromium*", firefox, thunderbird, slack, zoom, teams, spotify, snapd,
+                systemd-timesyncd, chronyd, ntpd, "steam*", "Discord*"]}
+      - {lineage_tag: package_manager}
+
+  - id: ZT-NET-005
+    name: Kết nối Internet tới cổng thường dùng cho C2/Tor
+    event: connect
+    weight: 0.6
+    mitre: [T1571, T1090.003]
+    tactic: command-and-control
+    match: {remote: [public], dport: [4444, 4445, 1337, 31337, 6666, 6667, 6697, 9001, 9030, 9050, 9051, 12345, 54321, 7777]}
+
+  - id: ZT-NET-006
+    name: Shell/netcat/trình thông dịch web lắng nghe cổng (bind shell)
+    event: bind
+    weight: 0.75
+    mitre: [T1059.004, T1571]
+    tactic: command-and-control
+    match_any:
+      - {name: *shells}
+      - {name: *nettools}
+      - {comm: *interpreters, lineage_tag: network_service, parent_name: *web_parents}
+
+  - id: ZT-NET-007
+    name: Công cụ tải xuống được web server sinh ra kết nối mạng
+    event: connect
+    weight: 0.6
+    mitre: [T1105]
+    tactic: command-and-control
+    match: {name: *downloaders, lineage_tag: network_service}
+
+  # ------------------------------------------------------------- ĐẶC QUYỀN (commit_creds)
+  - id: ZT-PRV-001
+    name: Leo thang lên root qua tệp SUID không thuộc danh sách tin cậy
+    event: priv
+    weight: 0.85
+    mitre: [T1548.001]
+    tactic: privilege-escalation
+    persistent: true
+    match: {in_exec: true, new_euid: [0]}
+    except: [{comm: *setuid_ok}]
+
+  - id: ZT-PRV-002
+    name: Leo thang lên root ngoài execve (dấu hiệu khai thác nhân)
+    event: priv
+    weight: 1.0
+    mitre: [T1068]
+    tactic: privilege-escalation
+    persistent: true
+    match: {in_exec: false, new_euid: [0]}
+    except:
+      - {comm: *setuid_ok}
+      - {comm: [systemd, "systemd-*", sshd, sshd-session, polkitd, dbus-daemon, cron, crond,
+                "gdm*", lightdm, login, dockerd, containerd, runc, snapd, packagekitd,
+                accounts-daemon, udisksd]}
+
+  - id: ZT-PRV-003
+    name: Sử dụng sudo/su (ghi vết)
+    event: priv
+    weight: 0.05
+    mitre: [T1548.003]
+    tactic: privilege-escalation
+    match: {comm: [sudo, sudoedit, su, doas], in_exec: true}
+
+  - id: ZT-PRV-004
+    name: Sử dụng pkexec (đề phòng PwnKit CVE-2021-4034)
+    event: priv
+    weight: 0.35
+    mitre: [T1068]
+    tactic: privilege-escalation
+    match: {comm: [pkexec]}
+
+  # ------------------------------------------------------------- NHÂN & CHỐNG PHÂN TÍCH
+  - id: ZT-MOD-001
+    name: Nạp module nhân ngoài luồng hệ thống/trình quản lý gói
+    event: module
+    weight: 0.7
+    mitre: [T1547.006]
+    tactic: persistence
+    persistent: true
+    match: {}
+    except:
+      - {lineage_tag: package_manager}
+      - {ancestor: [systemd-udevd, systemd-modules-load, dkms, kthreadd, systemd-networkd,
+                    NetworkManager, multipathd, iscsid, dockerd, containerd, snapd, ufw,
+                    "iptables*", nft, wg-quick, libvirtd, "qemu*"]}
+      - {parent_name: [kthreadd]}
+      - {comm: [systemd-udevd, systemd-modules-load]}
+
+  - id: ZT-MOD-002
+    name: Module nhân không ký/ngoài cây (nghi rootkit)
+    event: module
+    weight: 0.9
+    mitre: [T1014, T1547.006]
+    tactic: stealth
+    persistent: true
+    match: {flags_any: 12289}
+    except: [{path: [vboxdrv, vboxnetflt, vboxnetadp, vboxpci, nvidia, "nvidia_*", zfs, spl, v4l2loopback]}]
+
+  - id: ZT-PTR-001
+    name: ptrace gắn vào tiến trình khác (tiêm mã)
+    event: ptrace
+    weight: 0.7
+    mitre: [T1055.008]
+    tactic: stealth
+    match: {}
+    except: [{comm: *debuggers}, {name: *debuggers}]
+
+  - id: ZT-PTR-002
+    name: Trình gỡ lỗi gắn vào tiến trình (ghi vết)
+    event: ptrace
+    weight: 0.15
+    mitre: [T1055.008]
+    tactic: stealth
+    match_any: [{comm: *debuggers}, {name: *debuggers}]
+
+  - id: ZT-PTR-003
+    name: ptrace vào tiến trình xác thực (đánh cắp thông tin đăng nhập)
+    event: ptrace
+    weight: 0.9
+    mitre: [T1003, T1055.008]
+    tactic: credential-access
+    persistent: true
+    match: {target_name: [sshd, sshd-session, sudo, su, login, ssh-agent, gnome-keyring-d, gpg-agent, passwd]}
+
+  - id: ZT-MEM-001
+    name: Tạo memfd bởi tiến trình bất thường
+    event: memfd
+    weight: 0.2
+    mitre: [T1620]
+    tactic: stealth
+    match: {}
+    except:
+      - {name: ["systemd*", pulseaudio, pipewire, wireplumber, Xorg, Xwayland, gnome-shell, "kwin*",
+                "firefox*", "chrome*", "chromium*", electron, code, java, node, "qemu*", "dbus-*",
+                snapd, "containerd*", dockerd, runc, crun, podman, conmon, "gvfsd*", "xdg-*",
+                "mutter*", kitty, alacritty, "wezterm*", foot]}
+      - {comm: ["Web Content", "Isolated Web Co", pipewire, chrome, firefox]}
+
+  - id: ZT-BPF-001
+    name: Nạp chương trình eBPF bởi tiến trình không xác định (nghi rootkit eBPF)
+    event: bpf
+    weight: 0.6
+    mitre: [T1014]
+    tactic: stealth
+    match: {}
+    except:
+      - {name: [systemd, "systemd-*", bpftool, bpftrace, "*-bpfcc", cilium-agent, falco, tetragon,
+                tracee, runc, crun, dockerd, containerd, "containerd-shim*", kubelet, snapd,
+                snap-confine, "wazuh-*", sysdig]}
+      - {comm: [systemd, "systemd-*", runc, "(sd-*"]}
+
+  - id: ZT-IOU-001
+    name: Tạo io_uring bởi tiến trình bất thường (có thể né giám sát system call)
+    event: iouring
+    weight: 0.25
+    mitre: [T1014]
+    tactic: stealth
+    match: {}
+    except:
+      - {name: ["qemu*", postgres, mariadbd, mysqld, node, nodejs, fio, smbd, "samba*", bun, deno,
+                "java", "containerd*"]}
+      - {comm: ["qemu*", postgres, "node*", "iou-*"]}
+
+  - id: ZT-KIL-001
+    name: Gửi tín hiệu dừng tới tiến trình bảo mật (vô hiệu hóa phòng thủ)
+    event: kill
+    weight: 0.9
+    mitre: [T1685, T1562.001]
+    tactic: defense-impairment
+    persistent: true
+    match: {signal: [2, 3, 6, 9, 15, 19]}
+    except: [{name: [systemd, "wazuh-*", auditctl, augenrules]}, {comm: [systemd]}]
+
+  - id: ZT-KIL-002
+    name: Gửi tín hiệu khác tới tiến trình bảo mật
+    event: kill
+    weight: 0.3
+    mitre: [T1685, T1562.001]
+    tactic: defense-impairment
+    match: {signal_not: [2, 3, 6, 9, 15, 19]}
+    except: [{name: [systemd, "wazuh-*", auditctl, augenrules, logrotate]}, {comm: [systemd]}]
