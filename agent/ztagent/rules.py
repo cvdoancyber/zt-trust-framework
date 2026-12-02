@@ -1,0 +1,239 @@
+"""Rule engine: ánh xạ sự kiện -> tập chỉ báo (indicator) gắn với MITRE ATT&CK.
+
+Định dạng một rule (YAML):
+
+    - id: ZT-EXE-001
+      name: "Shell được sinh bởi dịch vụ mạng"
+      event: exec                     # một loại hoặc danh sách loại sự kiện
+      weight: 0.75                    # trọng số w_i trong [0, 1]
+      mitre: [T1505.003, T1059.004]
+      tactic: persistence
+      persistent: false               # true -> một phần rủi ro không tự suy giảm
+      match:      {comm: [sh, bash], lineage_tag: network_service}
+      match_any:  [{...}, {...}]      # tùy chọn: ít nhất một nhóm phải đúng
+      except:     [{exe: [/usr/sbin/sshd]}]
+
+Vị từ (predicate) hỗ trợ - xem PREDICATE_DOC ở cuối tệp.
+"""
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+
+from .events import ALL_TYPES, S_ISGID, S_ISUID
+from .util import glob_any
+
+try:
+    import yaml
+except ImportError:  # pragma: no cover
+    yaml = None
+
+STR_FIELDS = {"comm", "pcomm", "name", "exe", "parent_name", "parent_exe", "path", "path2",
+              "cmdline", "user", "auser", "unit", "corr_key", "target_name", "daddr", "laddr"}
+NUM_FIELDS = {"uid", "euid", "gid", "auid", "sessionid", "dport", "sport", "signal",
+              "ptrace_req", "old_euid", "new_euid", "new_uid", "flags", "mode", "target_pid",
+              "taints"}
+BOOL_FIELDS = {"interactive", "container", "in_exec"}
+MODE_BITS = {"suid": S_ISUID, "sgid": S_ISGID}
+
+
+@dataclass
+class Indicator:
+    id: str
+    name: str
+    weight: float
+    mitre: list = field(default_factory=list)
+    tactic: str = ""
+    persistent: bool = False
+    source: str = "rule"          # rule | detector | anomaly
+
+    def to_dict(self):
+        return {"id": self.id, "name": self.name, "weight": round(self.weight, 3),
+                "mitre": self.mitre, "tactic": self.tactic, "persistent": self.persistent,
+                "source": self.source}
+
+
+def _as_list(v):
+    if v is None:
+        return []
+    if isinstance(v, (list, tuple, set)):
+        return list(v)
+    return [v]
+
+
+def _compile_pred(key: str, val):
+    """Biên dịch một cặp khóa/giá trị thành hàm f(ev) -> bool."""
+    vals = _as_list(val)
+    if key == "lineage_tag":
+        s = set(vals)
+        return lambda ev: bool(ev.get("tags", set()) & s)
+    if key == "not_lineage_tag":
+        s = set(vals)
+        return lambda ev: not (ev.get("tags", set()) & s)
+    if key == "ancestor":
+        return lambda ev: any(glob_any(n, vals) for n in ev.get("lineage", [])[1:])
+    if key == "not_ancestor":
+        return lambda ev: not any(glob_any(n, vals) for n in ev.get("lineage", [])[1:])
+    if key == "access":
+        s = set(vals)
+        return lambda ev: bool(s & set(ev.get("access", [])))
+    if key == "remote":
+        s = set(vals)
+        return lambda ev: ev.get("remote", "") in s
+    if key == "flags_any":
+        mask = int(val)
+        return lambda ev: bool(int(ev.get("flags", 0)) & mask)
+    if key == "mode_any":
+        mask = 0
+        for v in vals:
+            mask |= MODE_BITS[v] if isinstance(v, str) else int(v)
+        return lambda ev: bool(int(ev.get("mode", 0)) & mask)
+    if key == "path_any_re":
+        rx = re.compile(str(val))
+        return lambda ev: bool(rx.search(ev.get("path", "")) or rx.search(ev.get("path2", "")))
+    if key in BOOL_FIELDS:
+        b = bool(val)
+        return lambda ev: bool(ev.get(key, False)) == b
+
+    # Hậu tố toán tử: _re, _prefix, _suffix, _contains, _not, _gte, _lte, _ne
+    for suffix in ("_re", "_prefix", "_suffix", "_contains", "_not", "_gte", "_lte", "_ne"):
+        if key.endswith(suffix):
+            base = key[: -len(suffix)]
+            break
+    else:
+        base, suffix = key, ""
+
+    if base in STR_FIELDS:
+        if suffix == "_re":
+            rx = re.compile(str(val))
+            return lambda ev: bool(rx.search(ev.get(base, "") or ""))
+        if suffix == "_prefix":
+            ps = tuple(str(v) for v in vals)
+            return lambda ev: (ev.get(base, "") or "").startswith(ps)
+        if suffix == "_suffix":
+            ps = tuple(str(v) for v in vals)
+            return lambda ev: (ev.get(base, "") or "").endswith(ps)
+        if suffix == "_contains":
+            return lambda ev: any(str(v) in (ev.get(base, "") or "") for v in vals)
+        if suffix == "_not":
+            return lambda ev: not glob_any(ev.get(base, "") or "", [str(v) for v in vals])
+        if suffix == "":
+            sv = [str(v) for v in vals]
+            return lambda ev: glob_any(ev.get(base, "") or "", sv)
+    if base in NUM_FIELDS:
+        nums = [int(v) for v in vals]
+        if suffix == "":
+            s = set(nums)
+            return lambda ev: int(ev.get(base, 0) or 0) in s
+        if suffix == "_not":
+            s = set(nums)
+            return lambda ev: int(ev.get(base, 0) or 0) not in s
+        if suffix == "_gte":
+            return lambda ev: int(ev.get(base, 0) or 0) >= nums[0]
+        if suffix == "_lte":
+            return lambda ev: int(ev.get(base, 0) or 0) <= nums[0]
+        if suffix == "_ne":
+            return lambda ev: int(ev.get(base, 0) or 0) != nums[0]
+    raise ValueError(f"vị từ không hỗ trợ: {key!r}")
+
+
+def _compile_group(group: dict):
+    preds = [_compile_pred(k, v) for k, v in (group or {}).items()]
+    return lambda ev: all(p(ev) for p in preds)
+
+
+class Rule:
+    def __init__(self, spec: dict):
+        self.id = spec["id"]
+        self.name = spec.get("name", self.id)
+        self.events = set(_as_list(spec.get("event")))
+        bad = self.events - ALL_TYPES
+        if not self.events or bad:
+            raise ValueError(f"{self.id}: loại sự kiện không hợp lệ {bad or '(trống)'}")
+        self.weight = float(spec.get("weight", 0.4))
+        if not 0.0 <= self.weight <= 1.0:
+            raise ValueError(f"{self.id}: weight phải trong [0,1]")
+        self.mitre = [str(m) for m in _as_list(spec.get("mitre"))]
+        self.tactic = spec.get("tactic", "")
+        self.persistent = bool(spec.get("persistent", False))
+        self.enabled = bool(spec.get("enabled", True))
+        self.description = spec.get("description", "")
+        self._match = _compile_group(spec.get("match", {}))
+        self._any = [_compile_group(g) for g in _as_list(spec.get("match_any"))]
+        self._except = [_compile_group(g) for g in _as_list(spec.get("except"))]
+
+    def matches(self, ev: dict) -> bool:
+        if not self._match(ev):
+            return False
+        if self._any and not any(g(ev) for g in self._any):
+            return False
+        if any(g(ev) for g in self._except):
+            return False
+        return True
+
+    def indicator(self) -> Indicator:
+        return Indicator(self.id, self.name, self.weight, list(self.mitre), self.tactic,
+                         self.persistent, "rule")
+
+
+class RuleEngine:
+    def __init__(self):
+        self.rules: list = []
+        self.by_type: dict = {}
+
+    def load_specs(self, specs: list):
+        seen = {r.id for r in self.rules}
+        for spec in specs or []:
+            r = Rule(spec)
+            if r.id in seen:
+                raise ValueError(f"trùng id rule: {r.id}")
+            seen.add(r.id)
+            if r.enabled:
+                self.rules.append(r)
+        self._index()
+
+    def load_paths(self, paths):
+        if yaml is None:
+            raise RuntimeError("thiếu PyYAML")
+        files = []
+        for p in paths or []:
+            if os.path.isdir(p):
+                files += sorted(os.path.join(p, f) for f in os.listdir(p)
+                                if f.endswith((".yaml", ".yml")))
+            elif os.path.isfile(p):
+                files.append(p)
+        for f in files:
+            with open(f, "r", encoding="utf-8") as fh:
+                data = yaml.safe_load(fh) or []
+            if isinstance(data, dict):
+                data = data.get("rules", [])
+            self.load_specs(data)
+        return files
+
+    def _index(self):
+        self.by_type = {}
+        for r in self.rules:
+            for t in r.events:
+                self.by_type.setdefault(t, []).append(r)
+
+    def evaluate(self, ev: dict) -> list:
+        return [r.indicator() for r in self.by_type.get(ev["type"], []) if r.matches(ev)]
+
+
+PREDICATE_DOC = """
+Chuỗi  (comm, pcomm, name, exe, parent_name, parent_exe, path, path2, cmdline, user, auser, unit):
+    <field>: [..]            thuộc danh sách (hỗ trợ glob * ? [])
+    <field>_re: "regex"      khớp biểu thức chính quy (re.search)
+    <field>_prefix / _suffix / _contains: [..]
+    <field>_not: [..]        không thuộc danh sách
+Số     (uid, euid, gid, auid, sessionid, dport, sport, signal, ptrace_req, old_euid, new_euid,
+        new_uid, flags, mode, target_pid, taints):
+    <field>: [..] | <field>_not: [..] | <field>_gte: n | <field>_lte: n | <field>_ne: n
+Logic  interactive | container | in_exec : true/false
+Tập    lineage_tag / not_lineage_tag: [network_service, package_manager, interactive, cron, container]
+       ancestor / not_ancestor: [tên tiến trình tổ tiên]
+Khác   access: [read, write, trunc, create, append, unlink, rename]
+       remote: [public, private, loopback, linklocal, multicast]
+       flags_any: <mặt nạ số>    mode_any: [suid, sgid]    path_any_re: "regex" (path hoặc path2)
+"""

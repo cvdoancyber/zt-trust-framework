@@ -1,0 +1,28 @@
+[Unit]
+Description=ztagent - danh gia do tin cay lien tuc (Zero Trust) dua tren eBPF
+Documentation=file:///opt/ztagent/README.md
+After=network-online.target
+Wants=network-online.target
+# chạy trước Wazuh agent để tệp alerts.json sẵn sàng
+Before=wazuh-agent.service
+
+[Service]
+Type=simple
+Environment=PYTHONPATH=/opt/ztagent
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m ztagent run -c /etc/ztagent/ztagent.yaml
+Restart=on-failure
+RestartSec=5
+# BCC biên dịch chương trình eBPF lúc khởi động (có thể mất 5-30 giây)
+TimeoutStartSec=120
+LimitMEMLOCK=infinity
+# Gia cố ở mức tương thích với eBPF/kprobe (cần CAP_SYS_ADMIN, CAP_BPF, CAP_PERFMON)
+NoNewPrivileges=yes
+ProtectHome=read-only
+ProtectSystem=full
+ReadWritePaths=/var/log/ztagent /var/lib/ztagent
+PrivateTmp=yes
+OOMScoreAdjust=-500
+
+[Install]
+WantedBy=multi-user.target

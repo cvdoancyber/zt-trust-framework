@@ -1,0 +1,161 @@
+# =====================================================================
+#  ztagent - cấu hình framework đánh giá độ tin cậy liên tục (Zero Trust)
+#  Vị trí mặc định: /etc/ztagent/ztagent.yaml
+#  Mọi khóa đều có giá trị mặc định trong ztagent/config.py; tệp này ghi đè.
+# =====================================================================
+
+agent:
+  hostname: ""                      # trống = lấy tên máy hệ thống
+  state_dir: /var/lib/ztagent       # baseline.json
+  log_dir: /var/log/ztagent         # alerts.json -> Wazuh agent / Filebeat đọc tệp này
+  rules_paths: [/etc/ztagent/rules.d]
+  tick_seconds: 10                  # chu kỳ cập nhật suy giảm rủi ro, kiểm tra hồi phục
+  heartbeat_seconds: 60             # chu kỳ gửi ảnh chụp Trust Score lên SIEM
+  posture_seconds: 300              # chu kỳ đánh giá lại tư thế thiết bị
+
+sensor:
+  ringbuf_pages: 256                # 256 trang = 1 MiB; tăng nếu thấy mất sự kiện (drop)
+  poll_timeout_ms: 200
+  # Lọc trong nhân: chỉ gửi sự kiện tệp khi đường dẫn khớp tiền tố VÀ loại truy cập
+  # thuộc danh sách "on". Loại: read, write, trunc, create, unlink, rename.
+  # exact: true -> chỉ khớp đúng tệp (không khớp /etc/passwd- hay /etc/passwdX).
+  watch_paths:
+    - {path: /etc/shadow,              on: [read, write, unlink, rename]}
+    - {path: /etc/gshadow,             on: [read, write, unlink, rename]}
+    - {path: /etc/passwd,              on: [write, unlink, rename], exact: true}
+    - {path: /etc/group,               on: [write, unlink, rename], exact: true}
+    - {path: /etc/sudoers,             on: [write, unlink, rename]}      # gồm cả sudoers.d/
+    - {path: /etc/ld.so.preload,       on: [write, create, unlink, rename]}
+    - {path: /etc/ld.so.conf,          on: [write, rename]}
+    - {path: /etc/cron,                on: [write, create, unlink, rename]}  # crontab, cron.d, cron.daily...
+    - {path: /var/spool/cron/,         on: [write, create, unlink, rename]}
+    - {path: /etc/systemd/system/,     on: [write, create, rename]}
+    - {path: /usr/lib/systemd/system/, on: [write, create, rename]}
+    - {path: /lib/systemd/system/,     on: [write, create, rename]}
+    - {path: /etc/rc.local,            on: [write, create, rename]}
+    - {path: /etc/init.d/,             on: [write, create, rename]}
+    - {path: /etc/profile,             on: [write, create, rename]}      # gồm profile.d/
+    - {path: /etc/bash.bashrc,         on: [write, rename]}
+    - {path: /etc/environment,         on: [write, rename]}
+    - {path: /etc/pam.d/,              on: [write, create, unlink, rename]}
+    - {path: /etc/security/,           on: [write, create, rename]}
+    - {path: /etc/ssh/sshd_config,     on: [write, create, rename]}      # gồm sshd_config.d/
+    - {path: /etc/ssh/ssh_host_,       on: [read]}
+    - {path: /etc/ssl/private/,        on: [read]}
+    - {path: /etc/udev/rules.d/,       on: [write, create, rename]}
+    - {path: /var/log/,                on: [trunc, unlink]}              # không theo dõi ghi nối tiếp
+    - {path: /boot/,                   on: [write, create, unlink, rename]}
+    - {path: /lib/modules/,            on: [write, create, rename]}
+    - {path: /usr/lib/modules/,        on: [write, create, rename]}
+    - {path: /proc/kcore,              on: [read]}
+    - {path: /dev/mem,                 on: [read, write]}
+  watch_user_homes: true            # tự thêm <home>/.ssh/, .bashrc, ... cho từng tài khoản
+  home_min_uid: 1000
+  home_files: [.ssh/, .bashrc, .bash_profile, .profile, .zshrc, .config/autostart/, .config/systemd/user/]
+  home_refresh_seconds: 300
+  protected_process_names: [wazuh-agentd, wazuh-execd, wazuh-logcollector, wazuh-modulesd,
+                            wazuh-syscheckd, filebeat, elastic-agent, auditd]
+  disable_probes: []                # ví dụ: [HAVE_BIND] để tắt một probe
+
+context:
+  # Nhãn ngữ cảnh gán theo tên tệp thực thi (hỗ trợ ký tự đại diện) và kế thừa cho tiến trình con
+  network_services: [nginx, apache2, httpd, "php-fpm*", lighttpd, caddy, node, java, "tomcat*",
+                     gunicorn, uwsgi, uvicorn, mysqld, mariadbd, postgres, redis-server, mongod,
+                     memcached, vsftpd, proftpd, named, dovecot, exim4, squid, haproxy, traefik,
+                     grafana-server, "jenkins*", "php-cgi*", "fcgiwrap"]
+  package_managers: [apt, apt-get, aptitude, dpkg, "unattended-upgr*", packagekitd, snapd,
+                     rpm, dnf, yum, zypper, pacman, apk, needrestart, update-initramfs,
+                     dkms, kernel-install, "cloud-init", "ssh-import-id*"]
+  interactive_roots: [sshd, sshd-session, login, "gdm-session-wor*", lightdm, "xrdp-sesman",
+                      "tmux*", screen]
+  cron_roots: [cron, crond, atd, anacron]
+  container_runtimes: ["containerd-shim*", runc, crun, conmon]
+  # Gốc phiên: rủi ro không lan truyền vượt qua các tiến trình này lên tổ tiên
+  session_roots: [systemd, init, sshd, sshd-session, login, cron, crond, "containerd-shim*",
+                  kthreadd, "systemd-*"]
+  admin_groups: [sudo, wheel, adm]  # thành viên các nhóm này được coi là quản trị viên được ủy quyền
+  admin_users: []                   # hoặc liệt kê tường minh tên tài khoản quản trị
+  critical_weight: 0.85             # w_crit: chỉ báo >= ngưỡng này luôn được tính đầy đủ
+  multipliers:
+    network_service: 1.5            # hành vi xuất phát từ cây dịch vụ mạng nguy hiểm hơn
+    package_manager: 0.3            # trình quản lý gói sửa /etc, nạp module là bình thường
+    root_noninteractive: 1.2        # tiến trình root không thuộc phiên tương tác
+    interactive_discovery: 0.8      # người dùng tương tác chạy lệnh trinh sát là phổ biến
+    admin_interactive: 0.5          # phiên tương tác của quản trị viên, chỉ báo không nghiêm trọng
+    container: 1.0
+  package_manager_event_types: [open, unlink, rename, chmod, module]
+  min: 0.1
+  max: 2.0
+
+trust:
+  beta: 0.6                         # một sự kiện nghiêm trọng (r=1) đưa T từ 100 xuống ~55 (RESTRICT)
+  half_life_seconds:
+    process: 900                    # 15 phút
+    user: 3600                      # 60 phút
+    host: 3600                      # 60 phút
+  persistent_fraction: 0.5          # rho: tỷ lệ rủi ro không tự suy giảm với chỉ báo bền vững
+  lineage_gamma: 0.5                # lan truyền rủi ro lên tổ tiên: gamma^d
+  lineage_depth: 3
+  weights: {user: 1.0, host: 1.0, host_interactive: 0.5}   # omega; nút nhận 0.5 từ phiên tương tác không nghiêm trọng
+  anomaly_eta: 0.1                  # trọng số của điểm mới lạ từ baseline
+  anomaly_cap: 0.3                  # A_max: chặn trên rủi ro do bất thường -> riêng bất thường không làm rời mức ALLOW (T >= 83.5)
+  thresholds: {allow: 80, monitor: 60, restrict: 40}
+  hysteresis_delta: 5               # đi lên mức tốt hơn cần vượt ngưỡng thêm 5 điểm
+  dwell_seconds: 120                # ... và duy trì ít nhất 120 s
+  process_ttl_seconds: 3600
+  max_risk_per_event: 1.0
+  repeat_window_seconds: 600        # bằng chứng lặp lại (cùng tiến trình + kỹ thuật) trong 10 phút...
+  repeat_factor: 0.2                # ... chỉ được tính 20% trọng số
+
+baseline:
+  enabled: true
+  learning_hours: 24                # pha học: điểm mới lạ = 0
+  file: baseline.json
+  save_seconds: 300
+  emit_novelty_alerts: true
+  novelty_alert_min: 1.0            # chỉ phát cảnh báo cho cặp hành vi chưa từng thấy
+  novelty_min_count: 1              # a = 1 nếu số lần đã thấy < giá trị này
+
+detectors:
+  download_exec:   {enabled: true, window_seconds: 120, weight: 0.8}
+  discovery_burst: {enabled: true, window_seconds: 120, min_distinct: 4, weight: 0.45}
+  port_scan:       {enabled: true, window_seconds: 10, min_distinct: 20, weight: 0.6, lateral_min_hosts: 15}
+  kill_chain:      {enabled: true, window_seconds: 1800, min_tactics: 3, min_weight: 0.4,
+                    weights: [0.7, 0.85, 0.95]}
+
+posture:
+  enabled: true
+  tainted_kernel: 0.95
+  no_lsm: 0.95
+  secure_boot_off: 1.0              # đặt 0.95 nếu hạ tầng có hỗ trợ Secure Boot
+  sensor_degraded: 0.9
+  drop_rate_threshold: 0.01
+  floor: 0.5
+
+output:
+  alerts_file: alerts.json
+  telemetry_file: telemetry.json
+  telemetry_enabled: false          # true: ghi mọi sự kiện (khối lượng lớn, dùng cho nghiên cứu)
+  max_bytes: 52428800
+  backups: 5
+  emit_process_levels: [RESTRICT, ISOLATE]
+  emit_user_levels: [ALLOW, MONITOR, RESTRICT, ISOLATE]
+  stdout: false
+
+api:
+  enabled: true
+  listen: 127.0.0.1
+  port: 8787
+  token_file: /etc/ztagent/api_token   # bí mật dùng cho POST /ack
+
+response:
+  mode: monitor                     # monitor | local | siem
+  dry_run: true                     # true: chỉ ghi lệnh, không thực thi
+  kill_on_process_isolate: true
+  restrict_user_egress: true
+  isolate_host: true
+  isolation_timeout_seconds: 3600
+  siem_addresses: []                # BẮT BUỘC khi isolate_host: IP Wazuh manager / Elastic
+  admin_cidrs: []                   # ví dụ: [192.168.56.0/24] được SSH khi nút bị cô lập
+  never_kill: [systemd, init, sshd, sshd-session, "wazuh-*"]
+  never_restrict_uids: [0]

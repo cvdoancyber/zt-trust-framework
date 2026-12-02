@@ -1,0 +1,301 @@
+<!--
+  ztagent - bộ rule Wazuh cho framework đánh giá độ tin cậy liên tục (Zero Trust)
+  Cài đặt (Wazuh manager): /var/ossec/etc/rules/ztagent_rules.xml
+                           chown wazuh:wazuh, chmod 660, rồi: systemctl restart wazuh-manager
+  Kiểm thử:               /var/ossec/bin/wazuh-logtest  (dán một dòng từ samples/ztagent-samples.json)
+  Dải ID dùng riêng:       110000 - 110399
+  Bản ghi JSON của ztagent được bộ giải mã JSON có sẵn của Wazuh giải mã; khóa lồng nhau
+  được truy cập bằng dấu chấm, ví dụ zt.rule.id, zt.trust.host.
+-->
+<group name="ztagent,zero_trust,">
+
+  <!-- ===================== Gốc ===================== -->
+  <rule id="110000" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="zt.source" type="pcre2">^ztagent$</field>
+    <description>ztagent: bản ghi của framework Zero Trust</description>
+  </rule>
+
+  <!-- ===================== Trạng thái agent ===================== -->
+  <rule id="110001" level="3">
+    <if_sid>110000</if_sid>
+    <field name="zt.kind" type="pcre2">^agent$</field>
+    <description>ztagent: trạng thái agent - $(zt.status)</description>
+    <options>no_full_log</options>
+  </rule>
+
+  <rule id="110002" level="10">
+    <if_sid>110001</if_sid>
+    <field name="zt.status" type="pcre2">^stopped$</field>
+    <description>ztagent: agent đã dừng - nút mất khả năng đánh giá tin cậy liên tục</description>
+    <mitre>
+      <id>T1562.001</id>
+    </mitre>
+  </rule>
+
+  <rule id="110003" level="8">
+    <if_sid>110001</if_sid>
+    <field name="zt.status" type="pcre2">^authz_denied$</field>
+    <description>ztagent: PEP cục bộ từ chối truy cập do Trust Score thấp (dịch vụ $(zt.detail.service), T=$(zt.detail.effective))</description>
+  </rule>
+
+  <rule id="110004" level="5">
+    <if_sid>110001</if_sid>
+    <field name="zt.status" type="pcre2">^soc_ack$</field>
+    <description>ztagent: SOC đã xác nhận sự cố cho $(zt.detail.entity) $(zt.detail.id)</description>
+  </rule>
+
+  <rule id="110005" level="9">
+    <if_sid>110001</if_sid>
+    <field name="zt.status" type="pcre2">^isolation_timeout$</field>
+    <description>ztagent: hết thời gian cô lập mạng, nút được gỡ cô lập tự động</description>
+  </rule>
+
+  <!-- ===================== Heartbeat (vẽ Trust Score theo thời gian) ===================== -->
+  <rule id="110010" level="3">
+    <if_sid>110000</if_sid>
+    <field name="zt.kind" type="pcre2">^heartbeat$</field>
+    <description>ztagent: Trust Score của nút = $(zt.trust.host) ($(zt.decision))</description>
+    <options>no_full_log</options>
+  </rule>
+
+  <!-- ===================== Thay đổi mức chính sách (PDP -> PEP) ===================== -->
+  <rule id="110020" level="0">
+    <if_sid>110000</if_sid>
+    <field name="zt.kind" type="pcre2">^trust$</field>
+    <description>ztagent: thay đổi mức tin cậy</description>
+  </rule>
+
+  <rule id="110021" level="3">
+    <if_sid>110020</if_sid>
+    <field name="zt.direction" type="pcre2">^recover$</field>
+    <description>ztagent: $(zt.entity) $(zt.entity_label) hồi phục lên $(zt.new_level) (T=$(zt.entity_trust))</description>
+  </rule>
+
+  <rule id="110022" level="7">
+    <if_sid>110020</if_sid>
+    <field name="zt.direction" type="pcre2">^degrade$</field>
+    <field name="zt.new_level" type="pcre2">^MONITOR$</field>
+    <description>ztagent: $(zt.entity) $(zt.entity_label) giảm xuống MONITOR (T=$(zt.entity_trust), lý do $(zt.reason))</description>
+  </rule>
+
+  <rule id="110023" level="10">
+    <if_sid>110020</if_sid>
+    <field name="zt.direction" type="pcre2">^degrade$</field>
+    <field name="zt.new_level" type="pcre2">^RESTRICT$</field>
+    <description>ztagent: $(zt.entity) $(zt.entity_label) bị hạn chế - RESTRICT (T=$(zt.entity_trust), lý do $(zt.reason))</description>
+  </rule>
+
+  <rule id="110024" level="12">
+    <if_sid>110020</if_sid>
+    <field name="zt.direction" type="pcre2">^degrade$</field>
+    <field name="zt.new_level" type="pcre2">^ISOLATE$</field>
+    <field name="zt.entity" type="pcre2">^(process|user)$</field>
+    <description>ztagent: $(zt.entity) $(zt.entity_label) mất tin cậy - ISOLATE (T=$(zt.entity_trust), lý do $(zt.reason))</description>
+  </rule>
+
+  <!-- Kích hoạt Active Response zt-isolate (xem ossec-manager-snippet.xml) -->
+  <rule id="110025" level="14">
+    <if_sid>110020</if_sid>
+    <field name="zt.direction" type="pcre2">^degrade$</field>
+    <field name="zt.new_level" type="pcre2">^ISOLATE$</field>
+    <field name="zt.entity" type="pcre2">^host$</field>
+    <description>ztagent: NÚT $(host.hostname) được đánh giá là bị xâm nhập - ISOLATE (T=$(zt.entity_trust), lý do $(zt.reason))</description>
+  </rule>
+
+  <!-- ===================== Cảnh báo hành vi: phân loại theo kỹ thuật ===================== -->
+  <rule id="110100" level="0">
+    <if_sid>110000</if_sid>
+    <field name="zt.kind" type="pcre2">^alert$</field>
+    <description>ztagent: cảnh báo hành vi</description>
+  </rule>
+
+  <rule id="110101" level="13">
+    <if_sid>110100</if_sid>
+    <field name="zt.rules" type="pcre2">(^|,)DET-KC(,|$)</field>
+    <description>ztagent: chuỗi tấn công nhiều giai đoạn ($(zt.tactics)) tại $(zt.correlation_key)</description>
+    <group>attack_chain,</group>
+  </rule>
+
+  <rule id="110102" level="14">
+    <if_sid>110100</if_sid>
+    <field name="zt.rules" type="pcre2">(^|,)ZT-PRV-002(,|$)</field>
+    <description>ztagent: leo thang lên root ngoài execve - nghi khai thác lỗ hổng nhân ($(process.name), pid $(process.pid))</description>
+    <mitre>
+      <id>T1068</id>
+    </mitre>
+  </rule>
+
+  <rule id="110103" level="13">
+    <if_sid>110100</if_sid>
+    <field name="zt.rules" type="pcre2">(^|,)(ZT-NET-001|ZT-EXE-007|ZT-NET-006)(,|$)</field>
+    <description>ztagent: reverse/bind shell - $(process.name) (pid $(process.pid)) -> $(destination.ip):$(destination.port)</description>
+    <mitre>
+      <id>T1059.004</id>
+      <id>T1071</id>
+    </mitre>
+  </rule>
+
+  <rule id="110104" level="13">
+    <if_sid>110100</if_sid>
+    <field name="zt.rules" type="pcre2">(^|,)ZT-EXE-006(,|$)</field>
+    <description>ztagent: thực thi không tệp từ memfd/procfs ($(process.executable))</description>
+    <mitre>
+      <id>T1620</id>
+    </mitre>
+  </rule>
+
+  <rule id="110105" level="12">
+    <if_sid>110100</if_sid>
+    <field name="zt.rule.mitre" type="pcre2">(^|,)T1003</field>
+    <description>ztagent: truy cập thông tin xác thực - $(zt.rule.name) ($(process.name))</description>
+    <mitre>
+      <id>T1003.008</id>
+    </mitre>
+  </rule>
+
+  <rule id="110106" level="12">
+    <if_sid>110100</if_sid>
+    <field name="zt.rules" type="pcre2">(^|,)(ZT-EXE-001|ZT-EXE-003)(,|$)</field>
+    <description>ztagent: dịch vụ mạng sinh shell/trình thông dịch - nghi web shell ($(process.command_line))</description>
+    <mitre>
+      <id>T1505.003</id>
+    </mitre>
+  </rule>
+
+  <rule id="110107" level="12">
+    <if_sid>110100</if_sid>
+    <field name="zt.rules" type="pcre2">(^|,)(ZT-MOD-001|ZT-MOD-002|ZT-BPF-001|ZT-FIL-016)(,|$)</field>
+    <description>ztagent: thay đổi nhân/khởi động - $(zt.rule.name)</description>
+    <mitre>
+      <id>T1547.006</id>
+      <id>T1014</id>
+    </mitre>
+  </rule>
+
+  <rule id="110108" level="12">
+    <if_sid>110100</if_sid>
+    <field name="zt.rules" type="pcre2">(^|,)(ZT-EXE-015|ZT-KIL-001|ZT-FIL-015|ZT-EXE-010)(,|$)</field>
+    <description>ztagent: vô hiệu hóa phòng thủ / xóa dấu vết - $(zt.rule.name)</description>
+    <mitre>
+      <id>T1562.001</id>
+      <id>T1070.002</id>
+    </mitre>
+  </rule>
+
+  <rule id="110109" level="12">
+    <if_sid>110100</if_sid>
+    <field name="zt.rules" type="pcre2">(^|,)(ZT-PRV-001|ZT-FIL-017|ZT-FIL-004|ZT-EXE-014)(,|$)</field>
+    <description>ztagent: leo thang đặc quyền - $(zt.rule.name)</description>
+    <mitre>
+      <id>T1548.001</id>
+      <id>T1548.003</id>
+    </mitre>
+  </rule>
+
+  <rule id="110110" level="11">
+    <if_sid>110100</if_sid>
+    <field name="zt.rules" type="pcre2">(^|,)(ZT-PTR-001|ZT-PTR-003)(,|$)</field>
+    <description>ztagent: tiêm mã qua ptrace - $(process.name) -> $(target.name) (pid $(target.pid))</description>
+    <mitre>
+      <id>T1055.008</id>
+    </mitre>
+  </rule>
+
+  <rule id="110111" level="10">
+    <if_sid>110100</if_sid>
+    <field name="zt.rules" type="pcre2">(^|,)(ZT-FIL-00[6-9]|ZT-FIL-01[0-3]|ZT-FIL-019|ZT-FIL-020)(,|$)</field>
+    <description>ztagent: cơ chế duy trì truy cập - $(zt.rule.name) ($(file.path))</description>
+    <mitre>
+      <id>T1053.003</id>
+      <id>T1543.002</id>
+      <id>T1098.004</id>
+      <id>T1574.006</id>
+    </mitre>
+  </rule>
+
+  <rule id="110112" level="11">
+    <if_sid>110100</if_sid>
+    <field name="zt.rules" type="pcre2">(^|,)(DET-DLX|ZT-EXE-008|ZT-NET-007)(,|$)</field>
+    <description>ztagent: tải công cụ từ bên ngoài rồi thực thi ($(process.executable))</description>
+    <mitre>
+      <id>T1105</id>
+    </mitre>
+  </rule>
+
+  <rule id="110113" level="12">
+    <if_sid>110100</if_sid>
+    <field name="zt.rules" type="pcre2">(^|,)DET-LAT(,|$)</field>
+    <description>ztagent: kết nối tới nhiều máy qua cổng quản trị - nghi di chuyển ngang</description>
+    <mitre>
+      <id>T1021</id>
+    </mitre>
+  </rule>
+
+  <rule id="110114" level="7">
+    <if_sid>110100</if_sid>
+    <field name="zt.rules" type="pcre2">(^|,)(DET-DSC|DET-SCN|ZT-EXE-002|ZT-EXE-012)(,|$)</field>
+    <description>ztagent: hoạt động trinh sát - $(zt.rule.name)</description>
+    <mitre>
+      <id>T1082</id>
+      <id>T1046</id>
+    </mitre>
+  </rule>
+
+  <!-- Dự phòng theo mức nghiêm trọng do agent tính (risk) -->
+  <rule id="110190" level="12">
+    <if_sid>110100</if_sid>
+    <field name="zt.severity" type="pcre2">^critical$</field>
+    <description>ztagent [critical]: $(zt.rule.name) - $(process.name) (risk $(zt.risk), T nút $(zt.trust.host))</description>
+  </rule>
+
+  <rule id="110191" level="9">
+    <if_sid>110100</if_sid>
+    <field name="zt.severity" type="pcre2">^high$</field>
+    <description>ztagent [high]: $(zt.rule.name) - $(process.name) (risk $(zt.risk), T nút $(zt.trust.host))</description>
+  </rule>
+
+  <rule id="110192" level="6">
+    <if_sid>110100</if_sid>
+    <field name="zt.severity" type="pcre2">^medium$</field>
+    <description>ztagent [medium]: $(zt.rule.name) - $(process.name) (risk $(zt.risk))</description>
+  </rule>
+
+  <rule id="110193" level="3">
+    <if_sid>110100</if_sid>
+    <field name="zt.severity" type="pcre2">^(low|info)$</field>
+    <description>ztagent [low]: $(zt.rule.name) - $(process.name)</description>
+  </rule>
+
+  <!-- ===================== Tương quan phía SIEM (đa thực thể, đa nút) ===================== -->
+  <rule id="110300" level="13" frequency="3" timeframe="600">
+    <if_matched_sid>110023</if_matched_sid>
+    <same_field>host.hostname</same_field>
+    <description>ztagent: >= 3 thực thể trên nút $(host.hostname) bị RESTRICT trong 10 phút</description>
+    <group>correlation,</group>
+  </rule>
+
+  <rule id="110301" level="13" frequency="3" timeframe="900">
+    <if_matched_sid>110022</if_matched_sid>
+    <different_field>host.hostname</different_field>
+    <description>ztagent: >= 3 nút khác nhau suy giảm tin cậy trong 15 phút - nghi chiến dịch hoặc di chuyển ngang</description>
+    <mitre>
+      <id>T1021</id>
+    </mitre>
+    <group>correlation,</group>
+  </rule>
+
+  <rule id="110302" level="13" frequency="2" timeframe="900">
+    <if_matched_sid>110023</if_matched_sid>
+    <field name="zt.entity" type="pcre2">^user$</field>
+    <same_field>zt.entity_label</same_field>
+    <different_field>host.hostname</different_field>
+    <description>ztagent: tài khoản $(zt.entity_label) bị RESTRICT trên nhiều nút - nghi lộ thông tin xác thực</description>
+    <mitre>
+      <id>T1078</id>
+      <id>T1021</id>
+    </mitre>
+    <group>correlation,</group>
+  </rule>
+
+</group>
