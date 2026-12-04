@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import fnmatch
+import re
+import functools
 import os
 import pwd
 import grp
@@ -108,17 +110,41 @@ def user_groups(name: str) -> frozenset:
         return frozenset()
 
 
+def compile_globs(patterns):
+    """Biên dịch danh sách mẫu glob thành hàm so khớp value -> bool.
+
+    Mẫu không chứa ký tự đại diện được đặt vào một tập hợp (tra cứu O(1));
+    các mẫu còn lại được gộp thành MỘT biểu thức chính quy (fnmatch.translate),
+    nên chi phí mỗi lần so khớp không tăng tuyến tính theo số mẫu.
+    Ngữ nghĩa giống fnmatch.fnmatchcase; chuỗi rỗng không khớp mẫu nào.
+    """
+    exact, globs = set(), []
+    for p in patterns or ():
+        p = str(p)
+        if any(c in p for c in "*?["):
+            globs.append(p)
+        else:
+            exact.add(p)
+    if not globs:
+        if not exact:
+            return lambda value: False
+        return lambda value: bool(value) and value in exact
+    match = re.compile("|".join(f"(?:{fnmatch.translate(g)})" for g in globs)).match
+    if not exact:
+        return lambda value: bool(value) and match(value) is not None
+    return lambda value: bool(value) and (value in exact or match(value) is not None)
+
+
+@functools.lru_cache(maxsize=1024)
+def _compiled_globs(patterns: tuple):
+    return compile_globs(patterns)
+
+
 def glob_any(value: str, patterns) -> bool:
     """So khớp value với danh sách mẫu (hỗ trợ ký tự đại diện * ? [])."""
-    if not value:
+    if not value or not patterns:
         return False
-    for p in patterns or ():
-        if any(c in p for c in "*?["):
-            if fnmatch.fnmatchcase(value, p):
-                return True
-        elif value == p:
-            return True
-    return False
+    return _compiled_globs(tuple(patterns))(value)
 
 
 class RateLimiter:

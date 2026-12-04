@@ -9,6 +9,7 @@ và các khóa làm giàu do proctree thêm vào (parent_name, lineage, tags, ..
 """
 from __future__ import annotations
 
+import functools
 import ipaddress
 import os
 
@@ -81,6 +82,7 @@ TEST_NETS = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24"
                                                 "203.0.113.0/24", "2001:db8::/32")]
 
 
+@functools.lru_cache(maxsize=65536)
 def classify_ip(ip: str) -> str:
     """Phân loại địa chỉ đích: loopback | private | linklocal | multicast | public | unknown.
 
@@ -125,23 +127,27 @@ def basename(path: str) -> str:
     return os.path.basename(path.rstrip("/")) or path
 
 
+_NORM_STR_KEYS = ("comm", "pcomm", "exe", "cmdline", "path", "path2", "daddr", "laddr", "op")
+_NORM_DEFAULTS = dict.fromkeys(("pid", "tid", "ppid", "uid", "euid", "gid", "flags", "dport",
+                                "sport", "target_pid", "signal", "ptrace_req", "mode", "taints",
+                                "opcode"), 0)
+_NORM_DEFAULTS.update(dict.fromkeys(_NORM_STR_KEYS, ""))
+_NORM_DEFAULTS.update(auid=AUDIT_UNSET, sessionid=AUDIT_UNSET)
+
+
 def normalize(raw: dict) -> dict:
     """Chuẩn hóa một bản ghi thô (từ BCC hoặc tệp replay) thành sự kiện phẳng.
 
     Bản ghi thô có thể chứa 'type' dạng số hoặc chuỗi; các trường thiếu được
     gán giá trị mặc định để rule engine không phải kiểm tra None.
     """
-    ev = dict(raw)
+    ev = {**_NORM_DEFAULTS, **raw}
     t = ev.get("type")
     if isinstance(t, int):
         ev["type"] = TYPE_NAMES.get(t, str(t))
-    for k in ("pid", "tid", "ppid", "uid", "euid", "gid", "flags", "dport", "sport",
-              "target_pid", "signal", "ptrace_req", "mode", "taints", "opcode"):
-        ev.setdefault(k, 0)
-    ev.setdefault("auid", AUDIT_UNSET)
-    ev.setdefault("sessionid", AUDIT_UNSET)
-    for k in ("comm", "pcomm", "exe", "cmdline", "path", "path2", "daddr", "laddr", "op"):
-        ev[k] = ev.get(k) or ""
+    for k in _NORM_STR_KEYS:
+        if not ev[k]:
+            ev[k] = ""
     if not ev.get("tid"):
         ev["tid"] = ev["pid"]
     typ = ev["type"]
