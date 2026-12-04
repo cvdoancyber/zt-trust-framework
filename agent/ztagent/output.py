@@ -69,6 +69,17 @@ class Output:
         self.stdout = bool(oc.get("stdout"))
         self.emit_proc = set(oc.get("emit_process_levels", []))
         self.emit_user = set(oc.get("emit_user_levels", []))
+        self.emit_container = set(oc.get("emit_container_levels", ["MONITOR", "RESTRICT", "ISOLATE"]))
+        self.chain = None
+        ic = oc.get("integrity") or {}
+        if ic.get("enabled"):
+            from .integrity import HmacChain, load_or_create_key
+            st = ic.get("state_file", "chain.json")
+            sd = cfg["agent"].get("state_dir", "")
+            if st and not os.path.isabs(st):
+                st = os.path.join(sd, st) if sd else ""
+            self.chain = HmacChain(load_or_create_key(ic.get("key_file", "/etc/ztagent/log.key")),
+                                   st, ic.get("persist_every", 1))
         self.counts = {"alert": 0, "trust": 0, "heartbeat": 0, "agent": 0, "telemetry": 0}
 
     # ------------------------------------------------------------------ dựng bản ghi
@@ -94,6 +105,18 @@ class Output:
         if ev.get("auid") not in (None, 0xFFFFFFFF):
             user["audit"] = {"id": str(ev.get("auid")), "name": ev.get("auser", "")}
         out = {"process": proc, "user": user}
+        if ev.get("container_id"):
+            c = {"id": ev.get("container_full_id") or ev["container_id"],
+                 "runtime": ev.get("container_runtime", "")}
+            if ev.get("container_name"):
+                c["name"] = ev["container_name"]
+            if ev.get("image"):
+                c["image"] = {"name": ev["image"]}
+            out["container"] = c
+            if ev.get("pod") or ev.get("pod_uid"):
+                out["orchestrator"] = {"type": "kubernetes", "namespace": ev.get("namespace", ""),
+                                       "resource": {"type": "pod", "name": ev.get("pod", ""),
+                                                    "id": ev.get("pod_uid", "")}}
         if typ in ("open", "unlink", "rename", "chmod"):
             f = {"path": ev.get("path", ""), "access": ",".join(ev.get("access", []))}
             if ev.get("path2"):
@@ -214,6 +237,8 @@ class Output:
             return True
         if ch["entity"] == "user":
             return ch["level"] in self.emit_user
+        if ch["entity"] == "container":
+            return ch["level"] in self.emit_container
         return ch["level"] in self.emit_proc
 
     def write(self, rec: dict):
@@ -223,6 +248,8 @@ class Output:
                 self.telemetry.write(rec)
                 self.counts["telemetry"] += 1
             return
+        if self.chain is not None:
+            rec = self.chain.seal(rec)
         self.alerts.write(rec)
         self.counts[kind] = self.counts.get(kind, 0) + 1
         if self.stdout:
@@ -230,6 +257,8 @@ class Output:
             sys.stdout.flush()
 
     def close(self):
+        if self.chain is not None:
+            self.chain.save()
         self.alerts.close()
         if self.telemetry:
             self.telemetry.close()
