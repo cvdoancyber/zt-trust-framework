@@ -1,0 +1,33 @@
+{
+  "opens": 20000,
+  "connects": 2000,
+  "runs": [
+    {
+      "dedup_enabled": true,
+      "burst_seconds": 0.138,
+      "submitted": 3,
+      "dedup_suppressed": 21998,
+      "dropped": 0,
+      "queue_dropped": 0,
+      "user_space_events": {
+        "open": 1,
+        "connect": 1,
+        "other": 2
+      }
+    },
+    {
+      "dedup_enabled": false,
+      "burst_seconds": 0.175,
+      "submitted": 18512,
+      "dedup_suppressed": 0,
+      "dropped": 3489,
+      "queue_dropped": 0,
+      "user_space_events": {
+        "open": 16511,
+        "connect": 2000,
+        "other": 2
+      }
+    }
+  ],
+  "note": "đo trên VM dựng; xem experiments/results/build-vm/README.md"
+}

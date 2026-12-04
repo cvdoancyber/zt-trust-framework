@@ -1,0 +1,12 @@
+# Sinh bởi `ztagent suggest-exceptions` từ giai đoạn học (giả định lành tính).
+# ĐỀ XUẤT — xem xét từng mục; xóa mục nào có thể che giấu hành vi tấn công thật.
+overrides:
+  - override: ZT-EXE-004
+    except_add:
+      # 6 lần, 2026-12-04T11:52:30Z .. 2026-12-04T11:54:11Z
+      - {"name": ["a"], "parent_name": ["bash"]}
+detector_exceptions:
+  - id: DET-DLX
+    except:
+      # 6 lần, 2026-12-04T11:52:30Z .. 2026-12-04T11:54:11Z
+      - {"name": ["a"], "parent_name": ["bash"]}

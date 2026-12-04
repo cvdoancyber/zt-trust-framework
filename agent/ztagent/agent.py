@@ -127,6 +127,8 @@ class Agent:
 
             indicators = self.rules.evaluate(ev)
             indicators += self.detectors.process(ev, indicators)
+            if self.rules.det_except:
+                indicators = self.rules.filter_detectors(ev, indicators)
             indicators = self._damp_repeats(ev, indicators)
             anomaly = self.baseline.novelty(ev)
             self.baseline.update(ev, bool(indicators))
