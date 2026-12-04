@@ -30,10 +30,11 @@ except ImportError:  # pragma: no cover
     yaml = None
 
 STR_FIELDS = {"comm", "pcomm", "name", "exe", "parent_name", "parent_exe", "path", "path2",
-              "cmdline", "user", "auser", "unit", "corr_key", "target_name", "daddr", "laddr"}
+              "cmdline", "user", "auser", "unit", "corr_key", "target_name", "daddr", "laddr",
+              "op", "op_class", "via", "container_id", "pod", "namespace"}
 NUM_FIELDS = {"uid", "euid", "gid", "auid", "sessionid", "dport", "sport", "signal",
               "ptrace_req", "old_euid", "new_euid", "new_uid", "flags", "mode", "target_pid",
-              "taints"}
+              "taints", "opcode"}
 BOOL_FIELDS = {"interactive", "container", "in_exec"}
 MODE_BITS = {"suid": S_ISUID, "sgid": S_ISGID}
 

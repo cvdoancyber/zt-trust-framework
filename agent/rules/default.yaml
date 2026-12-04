@@ -667,6 +667,28 @@ rules:
                 "java", "containerd*"]}
       - {comm: ["qemu*", postgres, "node*", "iou-*"]}
 
+  - id: ZT-IOU-002
+    name: Thao tác tệp nhạy cảm qua io_uring (openat/unlinkat/renameat/linkat) bởi tiến trình bất thường
+    event: iouring_op
+    weight: 0.45
+    mitre: [T1014, T1564]
+    tactic: stealth
+    match: {op_class: [file]}
+    except:
+      - {name: ["qemu*", postgres, mariadbd, mysqld, node, nodejs, fio, smbd, "samba*", bun, deno,
+                "java", "containerd*", rsync]}
+      - {comm: ["qemu*", postgres, "node*"]}
+
+  - id: ZT-IOU-003
+    name: Kết nối mạng/socket qua io_uring bởi tiến trình bất thường (kênh C2 né syscall)
+    event: iouring_op
+    weight: 0.4
+    mitre: [T1095, T1014]
+    tactic: command-and-control
+    match: {op_class: [net]}
+    except:
+      - {name: [nginx, haproxy, envoy, node, nodejs, bun, deno, "java", "qemu*", postgres]}
+
   - id: ZT-KIL-001
     name: Gửi tín hiệu dừng tới tiến trình bảo mật (vô hiệu hóa phòng thủ)
     event: kill
