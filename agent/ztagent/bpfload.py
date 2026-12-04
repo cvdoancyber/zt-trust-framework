@@ -559,6 +559,17 @@ class BPFObject:
                 p.fd = -1
             return False
 
+    def release_btf(self):
+        """Giải phóng BTF của nhân và của đối tượng sau khi đã nạp xong chương trình.
+
+        BTF vmlinux (~10^5 kiểu) chiếm phần lớn bộ nhớ của tiến trình Python; nó chỉ cần
+        trong lúc áp relocation CO-RE và tra attach_btf_id.
+        """
+        self.vm = None
+        self.local_btf = None
+        import gc
+        gc.collect()
+
     def ringbuf(self, name: str) -> RingBuffer:
         return RingBuffer(self.maps[name])
 

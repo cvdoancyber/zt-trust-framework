@@ -176,3 +176,22 @@ def test_groundtruth_jsonl_windows(tmp_path):
     assert calib.label_for({"ts": 161.5, "host": "h"}, w, None) == 1   # trong biên trễ
     assert calib.label_for({"ts": 190, "host": "h"}, w, None) == 0
     assert calib.label_for({"ts": 250, "host": "h"}, w, None) is None
+
+
+def test_detector_exceptions_filter(tmp_path):
+    from ztagent.rules import Indicator
+    p = tmp_path / "70-det.yaml"
+    p.write_text("detector_exceptions:\n  - id: DET-DLX\n    except:\n"
+                 "      - {name: [a], parent_name: [bash]}\n", encoding="utf-8")
+    eng = RuleEngine()
+    eng.load_paths([RULES, str(p)])
+    ind = [Indicator("DET-DLX", "x", 0.6, [], "execution", False, "detector"),
+           Indicator("DET-KC", "y", 0.7, [], "", False, "detector")]
+    kept = eng.filter_detectors({"name": "a", "parent_name": "bash"}, ind)
+    assert [i.id for i in kept] == ["DET-KC"]
+    assert [i.id for i in eng.filter_detectors({"name": "b", "parent_name": "bash"}, ind)] == \
+        ["DET-DLX", "DET-KC"]
+    with pytest.raises(ValueError):
+        bad = tmp_path / "71.yaml"
+        bad.write_text("detector_exceptions:\n  - {id: ZT-FIL-001, except: [{name: [x]}]}\n")
+        RuleEngine().load_paths([RULES, str(bad)])

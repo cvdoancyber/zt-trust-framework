@@ -152,6 +152,7 @@ class NativeSensor(SensorBase):
         if not loaded:
             raise RuntimeError("không nạp được chương trình eBPF nào")
         self.rb = self.obj.ringbuf("events")
+        self.obj.release_btf()          # giảm bộ nhớ thường trú sau khi nạp
 
     # ------------------------------------------------------------------ map
     def _map_update(self, name, key, val):
