@@ -4,6 +4,8 @@
 - DiscoveryBurst: nhiều lệnh trinh sát khác nhau trong một cửa sổ ngắn (cùng khóa tương quan)
 - PortScan      : một tiến trình mở kết nối tới nhiều cặp (địa chỉ, cổng) khác nhau
 - KillChain     : các chỉ báo thuộc >= N chiến thuật (tactic) MITRE khác nhau trong một cửa sổ
+- PrivTracker   : (dự phòng khi nhân không có kprobe/fentry cho commit_creds) phát hiện chuyển
+                  euid/uid sang 0 ở user space và sinh sự kiện "priv" tổng hợp cho rule ZT-PRV-*
 """
 from __future__ import annotations
 
@@ -191,3 +193,49 @@ class DetectorSet:
         if self.chain is not None:
             extra += self.chain.process(ev, found + extra)
         return extra
+
+
+class PrivTracker:
+    """Theo dõi uid/euid cuối cùng của mỗi tiến trình để phát hiện leo thang đặc quyền mà không
+    cần hook commit_creds trong nhân.
+
+    - exec với euid = 0 trong khi tiến trình (hoặc tiến trình cha, nếu đây là exec đầu tiên sau
+      fork) trước đó có euid != 0: leo thang lúc exec (SUID) -> in_exec = True;
+    - sự kiện bất kỳ không phải exec có euid/uid = 0 trong khi trước đó != 0, không có exec xen
+      giữa: leo thang lúc chạy (dấu hiệu khai thác nhân) -> in_exec = False.
+    Độ trễ phát hiện bằng thời gian tới hành vi được giám sát kế tiếp của tiến trình đó.
+    """
+
+    def __init__(self, max_entries: int = 65536):
+        self.state: dict = {}          # pid -> (uid, euid)
+        self.max_entries = max_entries
+
+    def forget(self, pid: int) -> None:
+        self.state.pop(pid, None)
+
+    def observe(self, ev: dict):
+        typ = ev.get("type")
+        if typ in ("exit", "priv"):
+            return None
+        pid = int(ev.get("pid", 0))
+        uid, euid = int(ev.get("uid", 0)), int(ev.get("euid", ev.get("uid", 0)))
+        prev = self.state.get(pid)
+        if prev is None and typ == "exec":
+            prev = self.state.get(int(ev.get("ppid", 0)))
+        self.state[pid] = (uid, euid)
+        if len(self.state) > self.max_entries:
+            for k in list(self.state)[: self.max_entries // 4]:
+                del self.state[k]
+        if prev is None:
+            return None
+        puid, peuid = prev
+        esc = (peuid != 0 and euid == 0) or (puid != 0 and uid == 0)
+        if not esc:
+            return None
+        return {"type": "priv", "ts": ev.get("ts"), "pid": pid, "tid": ev.get("tid", pid),
+                "ppid": ev.get("ppid", 0), "uid": uid, "euid": euid, "gid": ev.get("gid", 0),
+                "auid": ev.get("auid"), "sessionid": ev.get("sessionid"),
+                "cgroup_id": ev.get("cgroup_id", 0), "comm": ev.get("comm", ""),
+                "pcomm": ev.get("pcomm", ""), "exe": ev.get("exe", ""),
+                "old_euid": peuid, "new_euid": euid, "new_uid": uid,
+                "in_exec": typ == "exec", "synthetic": True}
