@@ -9,7 +9,7 @@
 """
 from __future__ import annotations
 
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 
 from .rules import Indicator
 from .util import RateLimiter, glob_any
@@ -103,40 +103,58 @@ class DiscoveryBurst:
 
 
 class PortScan:
+    """Phát hiện quét cổng / di chuyển ngang trong cửa sổ trượt.
+
+    Bộ đếm được cập nhật tăng dần (thêm phần tử mới, bớt phần tử hết hạn), nên
+    chi phí mỗi sự kiện là O(1) khấu hao thay vì O(kích thước cửa sổ).
+    """
+    LATERAL_PORTS = (22, 23, 445, 3389, 5985)
+
     def __init__(self, cfg: dict):
         self.window = float(cfg.get("window_seconds", 10))
         self.min_distinct = int(cfg.get("min_distinct", 20))
         self.lateral_min_hosts = int(cfg.get("lateral_min_hosts", 15))
         self.weight = float(cfg.get("weight", 0.6))
-        self.hist = defaultdict(deque)
+        self.hist = {}      # pid -> [deque[(t, addr, port)], Counter[(addr, port)], {port: Counter[addr]}]
         self.rl = RateLimiter(60)
 
     def process(self, ev: dict, found: list) -> list:
         if ev["type"] != "connect":
             return []
         key, t = ev["pid"], ev["ts"]
-        dq = self.hist[key]
-        dq.append((t, ev.get("daddr", ""), ev.get("dport", 0)))
+        st = self.hist.get(key)
+        if st is None:
+            st = self.hist[key] = [deque(), Counter(), {}]
+        dq, pairs, by_port = st
+        a, p = ev.get("daddr", ""), ev.get("dport", 0)
+        dq.append((t, a, p))
+        pairs[(a, p)] += 1
+        if p in self.LATERAL_PORTS:
+            by_port.setdefault(p, Counter())[a] += 1
         while dq and t - dq[0][0] > self.window:
-            dq.popleft()
+            _, oa, op = dq.popleft()
+            k = (oa, op)
+            pairs[k] -= 1
+            if pairs[k] <= 0:
+                del pairs[k]
+            hosts = by_port.get(op)
+            if hosts is not None:
+                hosts[oa] -= 1
+                if hosts[oa] <= 0:
+                    del hosts[oa]
         out = []
-        pairs = {(a, p) for _, a, p in dq}
         if len(pairs) >= self.min_distinct and self.rl.allow(("scan", key), t):
             out.append(Indicator("DET-SCN", f"Quét cổng/dịch vụ ({len(pairs)} đích trong "
                                  f"{int(self.window)} s)", self.weight, ["T1046"], "discovery",
                                  False, "detector"))
-        by_port = defaultdict(set)
-        for _, a, p in dq:
-            by_port[p].add(a)
         for port, hosts in by_port.items():
-            if port in (22, 445, 3389, 5985, 23) and len(hosts) >= self.lateral_min_hosts \
-                    and self.rl.allow(("lat", key, port), t):
+            if len(hosts) >= self.lateral_min_hosts and self.rl.allow(("lat", key, port), t):
                 out.append(Indicator("DET-LAT", f"Kết nối tới {len(hosts)} máy qua cổng {port}",
                                      self.weight, ["T1021"], "lateral-movement", False,
                                      "detector"))
         if len(self.hist) > 20000:
-            self.hist = defaultdict(deque, {k: v for k, v in self.hist.items()
-                                            if v and t - v[-1][0] <= self.window})
+            self.hist = {k: v for k, v in self.hist.items()
+                         if v[0] and t - v[0][-1][0] <= self.window}
         return out
 
 

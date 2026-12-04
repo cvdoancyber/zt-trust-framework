@@ -22,7 +22,7 @@ import re
 from dataclasses import dataclass, field
 
 from .events import ALL_TYPES, S_ISGID, S_ISUID
-from .util import glob_any
+from .util import compile_globs, glob_any
 
 try:
     import yaml
@@ -73,9 +73,11 @@ def _compile_pred(key: str, val):
         s = set(vals)
         return lambda ev: not (ev.get("tags", set()) & s)
     if key == "ancestor":
-        return lambda ev: any(glob_any(n, vals) for n in ev.get("lineage", [])[1:])
+        m = compile_globs([str(v) for v in vals])
+        return lambda ev: any(m(n) for n in ev.get("lineage", [])[1:])
     if key == "not_ancestor":
-        return lambda ev: not any(glob_any(n, vals) for n in ev.get("lineage", [])[1:])
+        m = compile_globs([str(v) for v in vals])
+        return lambda ev: not any(m(n) for n in ev.get("lineage", [])[1:])
     if key == "access":
         s = set(vals)
         return lambda ev: bool(s & set(ev.get("access", [])))
@@ -118,10 +120,11 @@ def _compile_pred(key: str, val):
         if suffix == "_contains":
             return lambda ev: any(str(v) in (ev.get(base, "") or "") for v in vals)
         if suffix == "_not":
-            return lambda ev: not glob_any(ev.get(base, "") or "", [str(v) for v in vals])
+            m = compile_globs([str(v) for v in vals])
+            return lambda ev: not m(ev.get(base, "") or "")
         if suffix == "":
-            sv = [str(v) for v in vals]
-            return lambda ev: glob_any(ev.get(base, "") or "", sv)
+            m = compile_globs([str(v) for v in vals])
+            return lambda ev: m(ev.get(base, "") or "")
     if base in NUM_FIELDS:
         nums = [int(v) for v in vals]
         if suffix == "":
@@ -140,8 +143,21 @@ def _compile_pred(key: str, val):
 
 
 def _compile_group(group: dict):
-    preds = [_compile_pred(k, v) for k, v in (group or {}).items()]
-    return lambda ev: all(p(ev) for p in preds)
+    preds = tuple(_compile_pred(k, v) for k, v in (group or {}).items())
+    if not preds:
+        return lambda ev: True
+    if len(preds) == 1:
+        return preds[0]
+    if len(preds) == 2:
+        a, b = preds
+        return lambda ev: a(ev) and b(ev)
+
+    def group_fn(ev):
+        for p in preds:
+            if not p(ev):
+                return False
+        return True
+    return group_fn
 
 
 class Rule:
@@ -167,10 +183,15 @@ class Rule:
     def matches(self, ev: dict) -> bool:
         if not self._match(ev):
             return False
-        if self._any and not any(g(ev) for g in self._any):
-            return False
-        if any(g(ev) for g in self._except):
-            return False
+        if self._any:
+            for g in self._any:
+                if g(ev):
+                    break
+            else:
+                return False
+        for g in self._except:
+            if g(ev):
+                return False
         return True
 
     def indicator(self) -> Indicator:
