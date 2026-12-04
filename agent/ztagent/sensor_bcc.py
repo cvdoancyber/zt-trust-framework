@@ -1,17 +1,18 @@
-"""Cảm biến eBPF dựa trên BCC: nạp bpf/sensors.bpf.c, cấu hình map, đọc ring buffer.
+"""Backend cảm biến BCC: biên dịch bpf/sensors.bpf.c lúc chạy bằng python3-bpfcc.
 
-Chạy với quyền root trên Linux >= 5.8, cần các gói: python3-bpfcc, linux-headers-$(uname -r).
+Chạy với quyền root trên Linux >= 5.8, cần: python3-bpfcc, linux-headers-$(uname -r).
+Khi máy không có BCC/headers, dùng backend native (sensor_native.py).
 """
 from __future__ import annotations
 
 import ctypes as ct
 import logging
 import os
-import pwd
+import platform
 import time
 
-from . import events as E
-from . import util
+from .sensor_common import (SensorBase, build_watch_entries, build_watch_names,  # noqa: F401
+                            decode_record, parse_mask)
 
 log = logging.getLogger("ztagent.sensor")
 
@@ -44,12 +45,16 @@ TRACEPOINTS = [
     ("HAVE_BPF_SC", "syscalls", "sys_enter_bpf"),
     ("HAVE_KILL", "syscalls", "sys_enter_kill"),
     ("HAVE_IOURING", "io_uring", "io_uring_create"),
+    ("HAVE_IOURING_SUBMIT_REQ", "io_uring", "io_uring_submit_req"),
+    ("HAVE_IOURING_SUBMIT_SQE", "io_uring", "io_uring_submit_sqe"),
 ]
 # tracepoint thoát tương ứng cần cho execve/execveat
 EXIT_PAIRS = {"HAVE_EXECVE_SC": "sys_exit_execve", "HAVE_EXECVEAT_SC": "sys_exit_execveat"}
+OPEN_MACROS = ("HAVE_OPENAT", "HAVE_OPENAT2", "HAVE_OPEN", "HAVE_CREAT")
 
 
 class EventT(ct.Structure):
+    """Bố cục struct event_t (640 byte) - dùng cho kiểm thử bố cục."""
     _fields_ = [
         ("type", ct.c_uint32), ("pid", ct.c_uint32), ("ts_ns", ct.c_uint64),
         ("cgroup_id", ct.c_uint64), ("tid", ct.c_uint32), ("ppid", ct.c_uint32),
@@ -72,66 +77,12 @@ assert ct.sizeof(EventT) == 640, ct.sizeof(EventT)
 assert ct.sizeof(ExitT) == 24, ct.sizeof(ExitT)
 
 
-def _cstr(arr) -> str:
-    b = bytes(arr)
-    i = b.find(b"\0")
-    if i >= 0:
-        b = b[:i]
-    return b.decode("utf-8", "replace")
-
-
-def parse_mask(on) -> int:
-    m = 0
-    for a in on or []:
-        if a not in E.ACCESS_BITS:
-            raise ValueError(f"loại truy cập không hợp lệ trong watch_paths: {a}")
-        m |= E.ACCESS_BITS[a]
-    return m
-
-
-def build_watch_entries(cfg: dict) -> dict:
-    """Sinh {tiền_tố_bytes: mặt_nạ} từ cấu hình + thư mục home của người dùng.
-
-    LPM trie chỉ trả về tiền tố dài nhất, nên mặt nạ của tiền tố ngắn hơn được
-    hợp (OR) vào tiền tố dài hơn để giữ ngữ nghĩa "hợp".
-    """
-    sc = cfg["sensor"]
-    entries: dict = {}
-
-    def add(path: str, mask: int, exact: bool = False):
-        b = path.encode()
-        if exact:
-            b += b"\0"
-        if len(b) > 64:
-            log.warning("bỏ qua tiền tố dài hơn 64 byte: %s", path)
-            return
-        entries[b] = entries.get(b, 0) | mask
-
-    for w in sc.get("watch_paths", []):
-        add(w["path"], parse_mask(w.get("on")), bool(w.get("exact", False)))
-    if sc.get("watch_user_homes", True):
-        homes = set()
-        for pw in pwd.getpwall():
-            if (pw.pw_uid == 0 or pw.pw_uid >= int(sc.get("home_min_uid", 1000))) and \
-                    pw.pw_uid < 65534 and pw.pw_dir not in ("", "/") and os.path.isdir(pw.pw_dir):
-                homes.add(pw.pw_dir.rstrip("/"))
-        for h in sorted(homes):
-            for f in sc.get("home_files", []):
-                if f.endswith("/"):
-                    mask = parse_mask(["read", "write", "unlink", "rename"]) if ".ssh" in f \
-                        else parse_mask(["write", "rename"])
-                else:
-                    mask = parse_mask(["write", "rename", "unlink"])
-                add(f"{h}/{f}", mask)
-    keys = sorted(entries, key=len)
-    for i, k in enumerate(keys):
-        for shorter in keys[:i]:
-            if k.startswith(shorter.rstrip(b"\0")) and not shorter.endswith(b"\0"):
-                entries[k] |= entries[shorter]
-    if len(entries) > 1024:
-        log.warning("watch_paths có %d mục, chỉ nạp 1024", len(entries))
-        entries = dict(list(entries.items())[:1024])
-    return entries
+def _kernel_at_least(major: int, minor: int) -> bool:
+    try:
+        a, b = (int(x) for x in platform.release().split(".")[:2])
+        return (a, b) >= (major, minor)
+    except ValueError:
+        return False
 
 
 def available_tracepoints(BPF) -> dict:
@@ -145,183 +96,101 @@ def available_tracepoints(BPF) -> dict:
         out["HAVE_COMMIT_CREDS"] = BPF.ksymname("commit_creds") != -1
     except Exception:
         out["HAVE_COMMIT_CREDS"] = True
+    try:
+        out["HAVE_FENTRY_FILE_OPEN"] = bool(BPF.support_kfunc()) and _kernel_at_least(5, 10) \
+            and os.path.exists("/sys/kernel/btf/vmlinux")
+    except Exception:
+        out["HAVE_FENTRY_FILE_OPEN"] = False
     return out
 
 
-class BccSensor:
+class BccSensor(SensorBase):
+    BACKEND = "bcc"
+
     def __init__(self, cfg: dict):
         try:
             from bcc import BPF  # noqa: WPS433 (import tại chỗ: chỉ cần ở chế độ live)
         except ImportError as exc:
             raise RuntimeError("không import được BCC. Cài: apt install python3-bpfcc "
-                               "bpfcc-tools linux-headers-$(uname -r) và chạy bằng /usr/bin/python3"
-                               ) from exc
+                               "bpfcc-tools linux-headers-$(uname -r) và chạy bằng /usr/bin/python3; "
+                               "hoặc dùng sensor.backend: native") from exc
+        super().__init__(cfg)
         self.BPF = BPF
-        self.cfg = cfg
-        self.sc = cfg["sensor"]
-        self.agent = None
         self.bpf = None
-        self.features: dict = {}
-        self.mono_offset = time.time_ns() - time.monotonic_ns()
-        self._refresh_requested = False
-        self._last_home_refresh = 0.0
-        self._last_protect = 0.0
-        self._watch_keys: dict = {}
 
     # ------------------------------------------------------------------ nạp
-    def start(self):
-        feats = available_tracepoints(self.BPF)
-        for name in self.sc.get("disable_probes", []):
-            feats[name] = False
-        self.features = feats
+    def _compile(self, feats: dict):
         cflags = [f"-D{k}" for k, v in feats.items() if v]
         cflags.append(f"-DRINGBUF_PAGES={int(self.sc.get('ringbuf_pages', 256))}")
         cflags += ["-Wno-macro-redefined", "-Wno-duplicate-decl-specifier"]
         with open(BPF_SRC, "r", encoding="utf-8") as fh:
             src = fh.read()
+        return self.BPF(text=src, cflags=cflags)
+
+    def _open(self):
+        feats = available_tracepoints(self.BPF)
+        for name in self.sc.get("disable_probes", []):
+            feats[name] = False
+        if str(self.sc.get("file_open_hook", "auto")) == "syscall":
+            feats["HAVE_FENTRY_FILE_OPEN"] = False
         t0 = time.time()
-        self.bpf = self.BPF(text=src, cflags=cflags)
-        log.info("đã nạp chương trình eBPF trong %.1f s; probe: %s", time.time() - t0,
-                 ", ".join(k for k, v in feats.items() if v))
-        missing = [k for k, v in feats.items() if not v]
-        if missing:
-            log.warning("probe không khả dụng/bị tắt: %s", ", ".join(missing))
-        cfg_map = self.bpf["zt_cfg"]
-        cfg_map[cfg_map.Key(0)] = cfg_map.Leaf(os.getpid())
-        self.refresh_watch(time.time())
-        self.refresh_protected(time.time())
-        self.bpf["events"].open_ring_buffer(self._on_event)
+        bpf = None
+        if feats.get("HAVE_FENTRY_FILE_OPEN"):
+            trial = dict(feats)
+            for m in OPEN_MACROS:
+                trial[m] = False           # đã có fentry: không gắn tracepoint open* (tránh trùng)
+            try:
+                bpf = self._compile(trial)
+                feats = trial
+                self.file_tier = "fentry"
+            except Exception as exc:
+                log.warning("fentry security_file_open không dùng được (%s); quay về tracepoint", exc)
+                feats["HAVE_FENTRY_FILE_OPEN"] = False
+        if bpf is None:
+            bpf = self._compile(feats)
+        self.bpf = bpf
+        self.priv_probe = bool(feats.get("HAVE_COMMIT_CREDS"))
+        self.features = {k: ("đã gắn" if v else "không khả dụng/tắt") for k, v in feats.items()}
+        log.info("BCC: đã nạp chương trình eBPF trong %.1f s; tầng tệp=%s; probe: %s",
+                 time.time() - t0, self.file_tier, ", ".join(k for k, v in feats.items() if v))
+        self.bpf["events"].open_ring_buffer(self._cb)
+
+    def _cb(self, ctx, data, size):
+        self._on_raw(ct.string_at(data, size))
+        return 0
 
     # ------------------------------------------------------------------ map
     @staticmethod
-    def _lpm_key(table, b: bytes):
-        key = table.Key()                       # khởi tạo toàn 0
-        key.prefixlen = len(b) * 8
-        off = type(key).data.offset
-        ct.memmove(ct.addressof(key) + off, b, len(b))
-        return key
+    def _fill(obj, b: bytes):
+        ct.memmove(ct.addressof(obj), b, min(len(b), ct.sizeof(obj)))
+        return obj
 
-    def refresh_watch(self, t: float):
-        table = self.bpf["watch_paths"]
-        new = build_watch_entries(self.cfg)
-        for k in list(self._watch_keys):
-            if k not in new:
-                try:
-                    del table[self._lpm_key(table, k)]
-                except KeyError:
-                    pass
-        for k, mask in new.items():
-            table[self._lpm_key(table, k)] = table.Leaf(mask)
-        self._watch_keys = new
-        self._last_home_refresh = t
-        self._refresh_requested = False
-        log.info("watch_paths: %d tiền tố", len(new))
+    def _map_update(self, name, key, val):
+        t = self.bpf[name]
+        t[self._fill(t.Key(), key)] = self._fill(t.Leaf(), val)
 
-    def request_watch_refresh(self):
-        self._refresh_requested = True
-
-    def refresh_protected(self, t: float):
-        names = self.sc.get("protected_process_names", [])
-        pids = {os.getpid()}
-        for d in os.listdir("/proc"):
-            if d.isdigit():
-                st = util.proc_stat(int(d))
-                if st and util.glob_any(st[0], names):
-                    pids.add(int(d))
-        table = self.bpf["protected_pids"]
-        table.clear()
-        for p in pids:
-            table[table.Key(p)] = table.Leaf(1)
-        self._last_protect = t
-
-    def maintenance(self, t: float):
-        if self._refresh_requested or t - self._last_home_refresh > float(
-                self.sc.get("home_refresh_seconds", 300)):
-            self.refresh_watch(t)
-        if t - self._last_protect > 60:
-            self.refresh_protected(t)
-            self.mono_offset = time.time_ns() - time.monotonic_ns()
-
-    def read_stats(self):
-        st = self.bpf["zt_stats"]
-        dropped = sum(int(v) for v in st[st.Key(0)])
-        submitted = sum(int(v) for v in st[st.Key(1)])
-        return dropped, submitted
-
-    # ------------------------------------------------------------------ giải mã
-    def decode(self, data, size) -> dict:
-        typ = ct.cast(data, ct.POINTER(ct.c_uint32)).contents.value
-        if typ == E.EVT_EXIT:
-            x = ct.cast(data, ct.POINTER(ExitT)).contents
-            return {"type": "exit", "pid": x.pid, "tid": x.tid, "exit_code": x.exit_code,
-                    "ts": (x.ts_ns + self.mono_offset) / 1e9}
-        e = ct.cast(data, ct.POINTER(EventT)).contents
-        ev = {"type": E.TYPE_NAMES.get(e.type, str(e.type)),
-              "ts": (e.ts_ns + self.mono_offset) / 1e9, "pid": e.pid, "tid": e.tid,
-              "ppid": e.ppid, "uid": e.uid, "euid": e.euid, "gid": e.gid, "auid": e.auid,
-              "sessionid": e.sessionid, "cgroup_id": e.cgroup_id,
-              "comm": e.comm.decode("utf-8", "replace"),
-              "pcomm": e.pcomm.decode("utf-8", "replace"), "flags": e.flags}
-        t = e.type
-        if t == E.EVT_EXEC:
-            ev["exe"] = _cstr(e.fname)
-            if e.args_len:
-                raw = bytes(e.args[:e.args_len])
-                ev["cmdline"] = " ".join(p.decode("utf-8", "replace")
-                                         for p in raw.split(b"\0") if p)
-            else:
-                ev["cmdline"] = util.proc_cmdline(e.pid) or ev["exe"]
-        elif t in (E.EVT_OPEN, E.EVT_UNLINK, E.EVT_RENAME):
-            ev["path"] = _cstr(e.fname)
-            if t == E.EVT_RENAME:
-                ev["path2"] = _cstr(e.args)
-            ev["matched"] = e.aux
-        elif t == E.EVT_CHMOD:
-            ev["path"] = _cstr(e.fname)
-            ev["mode"] = e.flags
-            ev["fd"] = e.target
-        elif t == E.EVT_CONNECT:
-            ev["family"] = e.family
-            ev["daddr"] = E.ip_from_bytes(e.family, bytes(e.addr))
-            ev["dport"] = e.dport
-            ev["sport"] = e.sport
-        elif t == E.EVT_BIND:
-            ev["family"] = e.family
-            ev["laddr"] = E.ip_from_bytes(e.family, bytes(e.addr))
-            ev["sport"] = e.sport
-        elif t == E.EVT_PRIV:
-            ev["old_euid"] = e.flags
-            ev["new_euid"] = e.target
-            ev["new_uid"] = e.extra
-            ev["in_exec"] = bool(e.aux)
-        elif t == E.EVT_MODULE:
-            ev["path"] = _cstr(e.fname)
-            ev["taints"] = e.flags
-        elif t == E.EVT_PTRACE:
-            ev["ptrace_req"] = e.flags
-            ev["target_pid"] = e.target
-        elif t == E.EVT_MEMFD:
-            ev["path"] = _cstr(e.fname)
-        elif t == E.EVT_KILL:
-            ev["signal"] = e.flags
-            ev["target_pid"] = e.target
-        elif t == E.EVT_IOURING:
-            ev["sq_entries"] = e.target
-        return ev
-
-    def _on_event(self, ctx, data, size):
+    def _map_delete(self, name, key):
+        t = self.bpf[name]
         try:
-            ev = self.decode(data, size)
-            if self.agent is not None:
-                self.agent.handle(ev)
-        except Exception:  # không để một sự kiện lỗi làm dừng vòng đọc
-            log.exception("lỗi xử lý sự kiện")
-        return 0
+            del t[self._fill(t.Key(), key)]
+        except KeyError:
+            pass
 
-    # ------------------------------------------------------------------ vòng lặp
-    def poll(self):
-        self.bpf.ring_buffer_poll(timeout=int(self.sc.get("poll_timeout_ms", 200)))
+    def _map_clear(self, name):
+        self.bpf[name].clear()
 
-    def close(self):
+    def _stat_values(self) -> list:
+        st = self.bpf["zt_stats"]
+        return [sum(int(v) for v in st[st.Key(i)]) for i in range(8)]
+
+    # ------------------------------------------------------------------ dữ liệu
+    def _poll_kernel(self, timeout_ms: int):
+        self.bpf.ring_buffer_poll(timeout=timeout_ms)
+
+    def decode(self, data, size) -> dict:
+        """Tương thích ngược: giải mã từ con trỏ ctypes."""
+        return decode_record(ct.string_at(data, size), self.mono_offset)
+
+    def _close(self):
         if self.bpf is not None:
             self.bpf.cleanup()

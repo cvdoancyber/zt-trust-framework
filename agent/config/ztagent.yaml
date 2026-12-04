@@ -14,41 +14,59 @@ agent:
   posture_seconds: 300              # chu kỳ đánh giá lại tư thế thiết bị
 
 sensor:
+  # backend: auto = dùng BCC nếu có python3-bpfcc, ngược lại dùng native (sensors.bpf.o, CO-RE,
+  # chỉ cần nhân có BTF; không cần BCC/kernel headers). Có thể ép: bcc | native.
+  backend: auto
+  native_object: ""                 # mặc định: ztagent/bpf/sensors.bpf.o trong gói
+  # Giám sát tệp: auto = thử fentry security_file_open + bpf_d_path (đường dẫn tuyệt đối,
+  # bắt cả io_uring), không được thì dùng tracepoint system call. fentry | syscall để ép.
+  file_open_hook: auto
+  relative_paths: true              # đối chiếu tên tệp cho đường dẫn tương đối rồi phân giải ở user space
+  watch_names: []                   # thêm tên tệp nhạy cảm, ví dụ {name: id_rsa, access: [read]}
+  # opcode io_uring được ghi nhận (né giám sát system call)
+  iouring_ops: [connect, openat, openat2, renameat, unlinkat, symlinkat, linkat, socket, accept]
+  dedup:                            # lọc trùng trong nhân theo (tiến trình, đối tượng)
+    file_seconds: 10
+    connect_seconds: 30
+    iouring_seconds: 5
+  reader_thread: true               # luồng riêng rút ring buffer vào hàng đợi
+  queue_max: 200000
+  batch_size: 2000
   ringbuf_pages: 256                # 256 trang = 1 MiB; tăng nếu thấy mất sự kiện (drop)
   poll_timeout_ms: 200
   # Lọc trong nhân: chỉ gửi sự kiện tệp khi đường dẫn khớp tiền tố VÀ loại truy cập
-  # thuộc danh sách "on". Loại: read, write, trunc, create, unlink, rename.
+  # thuộc danh sách "access". Loại: read, write, trunc, create, unlink, rename.
   # exact: true -> chỉ khớp đúng tệp (không khớp /etc/passwd- hay /etc/passwdX).
   watch_paths:
-    - {path: /etc/shadow,              on: [read, write, unlink, rename]}
-    - {path: /etc/gshadow,             on: [read, write, unlink, rename]}
-    - {path: /etc/passwd,              on: [write, unlink, rename], exact: true}
-    - {path: /etc/group,               on: [write, unlink, rename], exact: true}
-    - {path: /etc/sudoers,             on: [write, unlink, rename]}      # gồm cả sudoers.d/
-    - {path: /etc/ld.so.preload,       on: [write, create, unlink, rename]}
-    - {path: /etc/ld.so.conf,          on: [write, rename]}
-    - {path: /etc/cron,                on: [write, create, unlink, rename]}  # crontab, cron.d, cron.daily...
-    - {path: /var/spool/cron/,         on: [write, create, unlink, rename]}
-    - {path: /etc/systemd/system/,     on: [write, create, rename]}
-    - {path: /usr/lib/systemd/system/, on: [write, create, rename]}
-    - {path: /lib/systemd/system/,     on: [write, create, rename]}
-    - {path: /etc/rc.local,            on: [write, create, rename]}
-    - {path: /etc/init.d/,             on: [write, create, rename]}
-    - {path: /etc/profile,             on: [write, create, rename]}      # gồm profile.d/
-    - {path: /etc/bash.bashrc,         on: [write, rename]}
-    - {path: /etc/environment,         on: [write, rename]}
-    - {path: /etc/pam.d/,              on: [write, create, unlink, rename]}
-    - {path: /etc/security/,           on: [write, create, rename]}
-    - {path: /etc/ssh/sshd_config,     on: [write, create, rename]}      # gồm sshd_config.d/
-    - {path: /etc/ssh/ssh_host_,       on: [read]}
-    - {path: /etc/ssl/private/,        on: [read]}
-    - {path: /etc/udev/rules.d/,       on: [write, create, rename]}
-    - {path: /var/log/,                on: [trunc, unlink]}              # không theo dõi ghi nối tiếp
-    - {path: /boot/,                   on: [write, create, unlink, rename]}
-    - {path: /lib/modules/,            on: [write, create, rename]}
-    - {path: /usr/lib/modules/,        on: [write, create, rename]}
-    - {path: /proc/kcore,              on: [read]}
-    - {path: /dev/mem,                 on: [read, write]}
+    - {path: /etc/shadow,              access: [read, write, unlink, rename]}
+    - {path: /etc/gshadow,             access: [read, write, unlink, rename]}
+    - {path: /etc/passwd,              access: [write, unlink, rename], exact: true}
+    - {path: /etc/group,               access: [write, unlink, rename], exact: true}
+    - {path: /etc/sudoers,             access: [write, unlink, rename]}      # gồm cả sudoers.d/
+    - {path: /etc/ld.so.preload,       access: [write, create, unlink, rename]}
+    - {path: /etc/ld.so.conf,          access: [write, rename]}
+    - {path: /etc/cron,                access: [write, create, unlink, rename]}  # crontab, cron.d, cron.daily...
+    - {path: /var/spool/cron/,         access: [write, create, unlink, rename]}
+    - {path: /etc/systemd/system/,     access: [write, create, rename]}
+    - {path: /usr/lib/systemd/system/, access: [write, create, rename]}
+    - {path: /lib/systemd/system/,     access: [write, create, rename]}
+    - {path: /etc/rc.local,            access: [write, create, rename]}
+    - {path: /etc/init.d/,             access: [write, create, rename]}
+    - {path: /etc/profile,             access: [write, create, rename]}      # gồm profile.d/
+    - {path: /etc/bash.bashrc,         access: [write, rename]}
+    - {path: /etc/environment,         access: [write, rename]}
+    - {path: /etc/pam.d/,              access: [write, create, unlink, rename]}
+    - {path: /etc/security/,           access: [write, create, rename]}
+    - {path: /etc/ssh/sshd_config,     access: [write, create, rename]}      # gồm sshd_config.d/
+    - {path: /etc/ssh/ssh_host_,       access: [read]}
+    - {path: /etc/ssl/private/,        access: [read]}
+    - {path: /etc/udev/rules.d/,       access: [write, create, rename]}
+    - {path: /var/log/,                access: [trunc, unlink]}              # không theo dõi ghi nối tiếp
+    - {path: /boot/,                   access: [write, create, unlink, rename]}
+    - {path: /lib/modules/,            access: [write, create, rename]}
+    - {path: /usr/lib/modules/,        access: [write, create, rename]}
+    - {path: /proc/kcore,              access: [read]}
+    - {path: /dev/mem,                 access: [read, write]}
   watch_user_homes: true            # tự thêm <home>/.ssh/, .bashrc, ... cho từng tài khoản
   home_min_uid: 1000
   home_files: [.ssh/, .bashrc, .bash_profile, .profile, .zshrc, .config/autostart/, .config/systemd/user/]
@@ -117,6 +135,7 @@ baseline:
   novelty_min_count: 1              # a = 1 nếu số lần đã thấy < giá trị này
 
 detectors:
+  priv_fallback: auto               # nhân không có kprobe/fentry commit_creds -> phát hiện chuyển euid ở user space
   download_exec:   {enabled: true, window_seconds: 120, weight: 0.8}
   discovery_burst: {enabled: true, window_seconds: 120, min_distinct: 4, weight: 0.45}
   port_scan:       {enabled: true, window_seconds: 10, min_distinct: 20, weight: 0.6, lateral_min_hosts: 15}

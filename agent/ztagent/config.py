@@ -21,6 +21,17 @@ DEFAULTS: dict = {
         "posture_seconds": 300,
     },
     "sensor": {
+        "backend": "auto",              # auto | bcc | native
+        "native_object": "",
+        "file_open_hook": "auto",       # auto | fentry | syscall
+        "relative_paths": True,
+        "watch_names": [],
+        "iouring_ops": ["connect", "openat", "openat2", "renameat", "unlinkat", "symlinkat",
+                        "linkat", "socket", "accept"],
+        "dedup": {"file_seconds": 10, "connect_seconds": 30, "iouring_seconds": 5},
+        "reader_thread": True,
+        "queue_max": 200000,
+        "batch_size": 2000,
         "ringbuf_pages": 256,
         "poll_timeout_ms": 200,
         "watch_paths": [],
@@ -74,6 +85,7 @@ DEFAULTS: dict = {
         "novelty_min_count": 1,
     },
     "detectors": {
+        "priv_fallback": "auto",        # auto | on | off (phát hiện chuyển euid ở user space)
         "download_exec": {"enabled": True, "window_seconds": 120, "weight": 0.8,
                           "downloaders": [], "writable_dirs": []},
         "discovery_burst": {"enabled": True, "window_seconds": 120, "min_distinct": 4,

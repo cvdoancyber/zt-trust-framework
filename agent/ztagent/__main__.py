@@ -2,7 +2,9 @@
 
     python3 -m ztagent run     -c /etc/ztagent/ztagent.yaml        # chạy thật (root + eBPF)
     python3 -m ztagent replay  -c cfg.yaml events.jsonl --out out/  # chạy trên dữ liệu ghi sẵn
-    python3 -m ztagent check                                         # kiểm tra môi trường
+    python3 -m ztagent check [--load]                                # kiểm tra môi trường (và thử nạp eBPF)
+    python3 -m ztagent selftest [--backend native] [--out r.json]    # kiểm chứng từng cảm biến trên nhân thật
+    python3 -m ztagent build-bpf                                     # biên dịch sensors.bpf.o (CO-RE, cần clang)
     python3 -m ztagent status                                        # hỏi API cục bộ
     python3 -m ztagent ack --entity host                             # SOC xác nhận sự cố
     python3 -m ztagent lint-rules -r rules/                          # kiểm tra cú pháp rule
@@ -37,6 +39,22 @@ def _read_token(path: str) -> str | None:
         return None
 
 
+def make_sensor(cfg: dict):
+    """Chọn backend cảm biến: BCC nếu có (hoặc bị ép), ngược lại native (CO-RE)."""
+    backend = str(cfg["sensor"].get("backend", "auto"))
+    log = logging.getLogger("ztagent")
+    if backend in ("auto", "bcc"):
+        try:
+            from .sensor_bcc import BccSensor
+            return BccSensor(cfg)
+        except RuntimeError as exc:
+            if backend == "bcc":
+                raise
+            log.info("BCC không khả dụng (%s); dùng backend native", str(exc).splitlines()[0])
+    from .sensor_native import NativeSensor
+    return NativeSensor(cfg)
+
+
 def cmd_run(args):
     cfg = load_config(args.config, args.set)
     if args.rules:
@@ -45,9 +63,8 @@ def cmd_run(args):
         print("ztagent run cần quyền root (nạp chương trình eBPF).", file=sys.stderr)
         return 2
     from .agent import Agent
-    from .sensor_bcc import BccSensor
     agent = Agent(cfg, live=True)
-    sensor = BccSensor(cfg)
+    sensor = make_sensor(cfg)
     stop = threading.Event()
 
     def _stop(signum, frame):
@@ -96,6 +113,7 @@ def cmd_replay(args):
 
 
 def cmd_check(args):
+    from . import bpfload
     ok = True
     print(f"ztagent {__version__}")
     rel = platform.release()
@@ -107,22 +125,32 @@ def cmd_check(args):
         good = False
     print(f"  {'OK' if good else 'LỖI'}: cần >= 5.8 cho BPF ring buffer")
     ok &= good
-    hdr = f"/lib/modules/{rel}/build"
-    has_hdr = os.path.isdir(hdr)
-    print(f"- Kernel headers ({hdr}): {'OK' if has_hdr else 'THIẾU -> apt install linux-headers-' + rel}")
-    ok &= has_hdr
-    print(f"- BTF (/sys/kernel/btf/vmlinux): {'có' if os.path.exists('/sys/kernel/btf/vmlinux') else 'không'}")
+    caps = bpfload.feature_probe()
+    print(f"- BTF (/sys/kernel/btf/vmlinux): {'có' if caps['btf'] else 'không'} "
+          f"(backend native và fentry cần BTF)")
+    print(f"- tracefs: {'đã mount' if caps['tracefs'] else 'chưa mount (native tự mount khi chạy)'}")
+    print(f"- kprobe PMU: {'có' if caps['kprobe_pmu'] else 'không (commit_creds dùng fentry hoặc DET-PRV)'}")
+    print(f"- BPF LSM đang bật: {'có' if caps['bpf_lsm'] else 'không'}")
+    have_bcc = False
     try:
         from bcc import BPF  # noqa
+        have_bcc = True
         print("- BCC (python3-bpfcc): OK")
         from .sensor_bcc import available_tracepoints
         feats = available_tracepoints(BPF)
         miss = [k for k, v in feats.items() if not v]
-        print(f"- Tracepoint khả dụng: {sum(feats.values())}/{len(feats)}"
+        print(f"  probe khả dụng: {sum(feats.values())}/{len(feats)}"
               + (f" (thiếu: {', '.join(miss)})" if miss else ""))
+        hdr = f"/lib/modules/{rel}/build"
+        print(f"  kernel headers ({hdr}): {'OK' if os.path.isdir(hdr) else 'THIẾU'}")
     except ImportError:
-        print("- BCC: THIẾU -> apt install python3-bpfcc bpfcc-tools (dùng /usr/bin/python3)")
+        print("- BCC: không có (dùng backend native)")
+    from .sensor_native import OBJ
+    have_obj = os.path.exists(OBJ)
+    print(f"- Đối tượng native ({OBJ}): {'có' if have_obj else 'chưa có -> ztagent build-bpf'}")
+    if not have_bcc and not (caps["btf"] and have_obj):
         ok = False
+        print("  LỖI: không có backend khả dụng (cần BCC + headers, hoặc BTF + sensors.bpf.o)")
     try:
         import yaml  # noqa
         print("- PyYAML: OK")
@@ -131,8 +159,45 @@ def cmd_check(args):
         ok = False
     print(f"- Quyền root: {'có' if os.geteuid() == 0 else 'không (cần khi chạy thật)'}")
     print(f"- nftables: {'có' if any(os.access(os.path.join(p, 'nft'), os.X_OK) for p in os.environ.get('PATH', '').split(':')) else 'không (cần cho phản ứng mạng)'}")
+    if getattr(args, "load", False) and os.geteuid() == 0 and have_obj and caps["btf"]:
+        from .sensor_native import ensure_tracefs
+        ensure_tracefs()
+        o = bpfload.BPFObject(OBJ)
+        o.create_maps()
+        n_ok = 0
+        for name, p in o.programs.items():
+            if p.kind == "tracepoint":
+                cat, _, ev = p.target.partition("/")
+                if bpfload.tracepoint_id(cat, ev) is None:
+                    print(f"  {name}: không có tracepoint")
+                    continue
+            r = o.load_and_attach(p)
+            n_ok += r
+            print(f"  {name}: {p.status}" + ("" if r else f" - {p.error.splitlines()[0]}"))
+        print(f"- Nạp thử qua verifier: {n_ok}/{len(o.programs)} chương trình; CO-RE {o.core_stats}")
+        o.close()
     print("KẾT LUẬN:", "sẵn sàng" if ok else "cần khắc phục các mục ở trên")
     return 0 if ok else 1
+
+
+def cmd_build_bpf(args):
+    from .sensor_native import build_object, OBJ
+    if args.regen_header:
+        import subprocess as sp
+        gen = os.path.join(os.path.dirname(__file__), "..", "tools", "gen_vmlinux_zt.py")
+        sp.run([sys.executable, gen], check=True)
+    out = build_object(args.out or OBJ)
+    print("đã biên dịch", out)
+    return 0
+
+
+def cmd_selftest(args):
+    if os.geteuid() != 0:
+        print("selftest cần quyền root.", file=sys.stderr)
+        return 2
+    cfg = load_config(args.config, args.set)
+    from . import selftest
+    return selftest.run(cfg, backend=args.backend, out=args.out)
 
 
 def _api(url: str, data: dict | None = None):
@@ -201,7 +266,21 @@ def main(argv=None):
     rp.set_defaults(func=cmd_replay)
 
     c = sub.add_parser("check", help="kiểm tra điều kiện môi trường")
+    c.add_argument("--load", action="store_true", help="thử nạp mọi chương trình eBPF native")
     c.set_defaults(func=cmd_check)
+
+    st = sub.add_parser("selftest", help="kiểm chứng từng cảm biến eBPF trên nhân thật")
+    st.add_argument("-c", "--config")
+    st.add_argument("--backend", default="auto", choices=["auto", "bcc", "native"])
+    st.add_argument("--out", default="", help="ghi báo cáo JSON")
+    st.add_argument("--set", action="append", default=[])
+    st.set_defaults(func=cmd_selftest)
+
+    bb = sub.add_parser("build-bpf", help="biên dịch sensors.bpf.o (CO-RE) bằng clang")
+    bb.add_argument("--out", default="")
+    bb.add_argument("--regen-header", action="store_true",
+                    help="sinh lại vmlinux_zt.h từ BTF của nhân đang chạy")
+    bb.set_defaults(func=cmd_build_bpf)
 
     s = sub.add_parser("status", help="truy vấn API cục bộ")
     s.add_argument("what", nargs="?", default="trust", choices=["trust", "health"])
