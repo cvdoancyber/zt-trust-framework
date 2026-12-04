@@ -1,12 +1,6 @@
 # zt-trust-framework — Đánh giá độ tin cậy liên tục cho Linux (eBPF + SIEM, Zero Trust)
 
-Mã nguồn đi kèm luận văn thạc sĩ *«Разработка фреймворка непрерывной оценки доверия для
-операционных систем семейства Linux на основе телеметрии eBPF и аналитики SIEM-систем в рамках
-архитектуры Zero Trust»* (học viên Чу Ван Доан, người hướng dẫn: доц., к.т.н. Канжелев Ю. А.).
-
-Framework biến telemetry nhân Linux (eBPF) thành **Trust Score liên tục** cho từng tiến trình,
-tài khoản, container và toàn nút; gửi kết quả lên SIEM (Wazuh hoặc Elastic Security) và kích hoạt
-phản ứng khi điểm tin cậy tụt dưới ngưỡng chính sách Zero Trust.
+Framework biến telemetry nhân Linux (eBPF) thành **Trust Score liên tục** cho từng tiến trình, tài khoản, container và toàn nút; gửi kết quả lên SIEM (Wazuh hoặc Elastic Security) và kích hoạt phản ứng khi điểm tin cậy tụt dưới ngưỡng chính sách Zero Trust.
 
 ```
  Linux (người dùng, tiến trình, container, ứng dụng)
@@ -41,7 +35,7 @@ phản ứng khi điểm tin cậy tụt dưới ngưỡng chính sách Zero Tru
 | Thư mục | Nội dung |
 | --- | --- |
 | `agent/ztagent/` | Agent Python. Cảm biến: `bpf/sensors.bpf.c` (dùng chung cho hai backend), `bpf/zt_native.h`, `bpf/vmlinux_zt.h`, `bpf/sensors.bpf.o` (dựng sẵn), `bpfload.py` (bộ nạp native), `btf.py` (phân tích BTF + CO-RE), `sensor_native.py`, `sensor_bcc.py`, `sensor_common.py`, `selftest.py`. Đánh giá: `proctree.py`, `container.py`, `rules.py`, `detectors.py`, `baseline.py`, `trust.py`, `posture.py`, `calib.py`. Đầu ra/PEP: `output.py`, `integrity.py`, `api.py`, `response.py` |
-| `agent/config/ztagent.yaml` | Cấu hình đầy đủ, chú thích tiếng Việt |
+| `agent/config/ztagent.yaml` | Cấu hình đầy đủ|
 | `agent/rules/default.yaml` | 64 rule ánh xạ MITRE ATT&CK; overlay `rules.d/*.yaml` (overrides, detector_exceptions) |
 | `agent/tests/` | 94 ca kiểm thử (mô hình toán, rule, đầu-cuối, API, BTF/CO-RE trên nhân thật, container, chuỗi HMAC, hiệu chỉnh, tương đương tối ưu) |
 | `agent/tools/gen_vmlinux_zt.py` | Sinh `vmlinux_zt.h` tối giản cho biên dịch CO-RE |
