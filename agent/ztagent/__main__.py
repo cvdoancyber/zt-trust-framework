@@ -316,6 +316,26 @@ def cmd_suggest_exceptions(args):
     return 0
 
 
+def cmd_verify_log(args):
+    """Kiểm tra chuỗi HMAC của alerts.json (các tệp theo thứ tự cũ -> mới)."""
+    from .integrity import read_key, verify
+    rep = verify(args.files, read_key(args.key_file), args.prev or None)
+    if args.json:
+        print(json.dumps(rep, ensure_ascii=False, indent=2))
+    else:
+        print(f"{'HỢP LỆ' if rep['ok'] else 'KHÔNG HỢP LỆ'}: {rep['records']} bản ghi có chuỗi, "
+              f"{rep['unsealed']} bản ghi không có chuỗi, {len(rep['epochs'])} epoch, "
+              f"{rep['error_count']} lỗi")
+        for e in rep["epochs"]:
+            extra = f" (tiếp nối từ seq={e['resumed_at_seq']})" if "resumed_at_seq" in e else ""
+            print(f"  epoch {e['epoch']} bắt đầu tại {e['file']}:{e['line']}{extra}")
+        for e in rep["errors"][:20]:
+            print(f"  LỖI {e.get('file')}:{e.get('line')} seq={e.get('seq')}: {e['error']}")
+        last = rep["last"]
+        print(f"  cuối chuỗi: epoch={last['epoch']} seq={last['seq']} mac={last['mac']}")
+    return 0 if rep["ok"] else 1
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="ztagent", description="Đánh giá độ tin cậy liên tục (Zero Trust) cho Linux")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -396,6 +416,13 @@ def main(argv=None):
     se.add_argument("--min-count", type=int, default=20)
     se.add_argument("--out", default="")
     se.set_defaults(func=cmd_suggest_exceptions)
+
+    vl = sub.add_parser("verify-log", help="kiểm tra chuỗi HMAC của nhật ký cảnh báo")
+    vl.add_argument("files", nargs="+", help="tệp theo thứ tự cũ -> mới (alerts.json.2 alerts.json.1 alerts.json)")
+    vl.add_argument("--key-file", default="/etc/ztagent/log.key")
+    vl.add_argument("--prev", default="", help="MAC cuối của đoạn trước (khi kiểm tra tiếp nối)")
+    vl.add_argument("--json", action="store_true")
+    vl.set_defaults(func=cmd_verify_log)
 
     args = p.parse_args(argv)
     _setup_logging(args.verbose)

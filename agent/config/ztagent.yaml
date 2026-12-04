@@ -111,10 +111,13 @@ trust:
     process: 900                    # 15 phút
     user: 3600                      # 60 phút
     host: 3600                      # 60 phút
+    container: 1800                 # 30 phút
   persistent_fraction: 0.5          # rho: tỷ lệ rủi ro không tự suy giảm với chỉ báo bền vững
   lineage_gamma: 0.5                # lan truyền rủi ro lên tổ tiên: gamma^d
   lineage_depth: 3
-  weights: {user: 1.0, host: 1.0, host_interactive: 0.5}   # omega; nút nhận 0.5 từ phiên tương tác không nghiêm trọng
+  weights: {user: 1.0, host: 1.0, host_interactive: 0.5,   # omega; nút nhận 0.5 từ phiên tương tác không nghiêm trọng
+            container: 0.8,                                  # omega của thực thể container
+            host_from_container: 0.5}                        # nút nhận 0.5 từ sự kiện trong container (trừ chỉ báo w >= critical_weight)
   anomaly_eta: 0.1                  # trọng số của điểm mới lạ từ baseline
   anomaly_cap: 0.3                  # A_max: chặn trên rủi ro do bất thường -> riêng bất thường không làm rời mức ALLOW (T >= 83.5)
   thresholds: {allow: 80, monitor: 60, restrict: 40}
@@ -159,7 +162,13 @@ output:
   backups: 5
   emit_process_levels: [RESTRICT, ISOLATE]
   emit_user_levels: [ALLOW, MONITOR, RESTRICT, ISOLATE]
+  emit_container_levels: [MONITOR, RESTRICT, ISOLATE]
   stdout: false
+  integrity:                        # chuỗi HMAC-SHA256 trên mọi bản ghi alerts.json (zt.chain)
+    enabled: true                   # kiểm tra: ztagent verify-log alerts.json.1 alerts.json --key-file ...
+    key_file: /etc/ztagent/log.key  # tự sinh (0600) nếu chưa có — sao chép sang phía SIEM
+    state_file: chain.json          # tương đối state_dir; giữ chuỗi liền mạch qua khởi động lại
+    persist_every: 1
 
 api:
   enabled: true
@@ -178,3 +187,12 @@ response:
   admin_cidrs: []                   # ví dụ: [192.168.56.0/24] được SSH khi nút bị cô lập
   never_kill: [systemd, init, sshd, sshd-session, "wazuh-*"]
   never_restrict_uids: [0]
+  isolate_container: true           # container ISOLATE -> hành động theo container_action
+  container_action: network         # network | freeze | both (freeze: cgroup.freeze, giữ trạng thái để điều tra)
+
+container:                          # nhận diện container/Kubernetes từ cgroup v2 (chỉ đọc tệp cục bộ)
+  enabled: true
+  k8s_containers_log_dir: /var/log/containers   # <pod>_<ns>_<container>-<id>.log (kubelet)
+  k8s_pods_log_dir: /var/log/pods
+  docker_containers_dir: /var/lib/docker/containers
+  metadata_refresh_seconds: 30
