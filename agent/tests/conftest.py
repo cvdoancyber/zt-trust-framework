@@ -18,4 +18,5 @@ def cfg(tmp_path):
     c["agent"]["state_dir"] = ""
     c["api"]["enabled"] = False
     c["context"]["admin_users"] = ["admin"]        # tài khoản quản trị trong dữ liệu mô phỏng
+    c["output"]["integrity"]["key_file"] = str(tmp_path / "log.key")   # không đụng /etc
     return c

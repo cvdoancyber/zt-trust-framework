@@ -13,6 +13,7 @@ import os
 import time
 
 from . import util
+from .container import MetadataResolver, label_of, parse_cgroup_path
 from .events import AUDIT_UNSET, basename
 
 INHERITABLE = {"network_service", "package_manager", "interactive", "cron", "container"}
@@ -21,7 +22,7 @@ INHERITABLE = {"network_service", "package_manager", "interactive", "cron", "con
 class ProcInfo:
     __slots__ = ("pid", "ppid", "exe", "name", "comm", "cmdline", "uid", "euid", "auid",
                  "sessionid", "start", "tags", "cgroup_id", "unit", "exited", "exit_ts",
-                 "seen_exec")
+                 "seen_exec", "container")
 
     def __init__(self, pid, ppid=0, exe="", comm="", cmdline="", uid=0, euid=0,
                  auid=AUDIT_UNSET, sessionid=AUDIT_UNSET, start=0.0, cgroup_id=0):
@@ -42,6 +43,7 @@ class ProcInfo:
         self.exited = False
         self.exit_ts = 0.0
         self.seen_exec = False
+        self.container = None       # ContainerInfo | None
 
     def label(self) -> str:
         return f"{self.name or self.comm}({self.pid})"
@@ -61,7 +63,11 @@ class ProcTree:
         self.procs: dict = {}
         self._cg_map: dict = {}
         self._cg_last_scan = 0.0
-        self._cg_root = self._find_cgroup2_root() if live else None
+        cc = cfg.get("container", {}) or {}
+        # trong DaemonSet (cgroup namespace riêng) cần gắn cgroup2 của nút, vd /host/sys/fs/cgroup
+        self._cg_root = (cc.get("cgroup_root") or self._find_cgroup2_root()) if live else None
+        self.container_enabled = bool(cc.get("enabled", True))
+        self.meta = MetadataResolver(cc) if (live and self.container_enabled) else None
 
     # ------------------------------------------------------------ nhãn
     def classify(self, name: str, comm: str) -> set:
@@ -150,8 +156,12 @@ class ProcTree:
         cg = util.read_text(f"/proc/{pid}/cgroup", 2048)
         for line in cg.splitlines():
             if line.startswith("0::"):
-                p.unit = self.unit_from_cgroup(line[3:].strip())
-                if any(x in line for x in ("docker", "containerd", "kubepods", "libpod")):
+                cgp = line[3:].strip()
+                p.unit = self.unit_from_cgroup(cgp)
+                if self.container_enabled:
+                    p.container = parse_cgroup_path(cgp)
+                if p.container is not None or \
+                        any(x in line for x in ("docker", "containerd", "kubepods", "libpod")):
                     p.tags.add("container")
         return p
 
@@ -204,6 +214,8 @@ class ProcTree:
                 if parent is None and self.live:
                     parent = self.get(p.ppid, None, _depth + 1)   # dựng đệ quy chuỗi cha
             p.tags |= self._child_tags(parent, p.name, p.comm)
+            if p.container is None and parent is not None and self.container_enabled:
+                p.container = parent.container
             self.procs[pid] = p
         return p
 
@@ -217,9 +229,15 @@ class ProcTree:
                      ev.get("cgroup_id", 0))
         p.seen_exec = True
         p.tags = self._child_tags(parent, p.name, p.comm)
-        unit = ev.get("unit") or self.unit_from_cgroup(self.cgroup_path(p.cgroup_id, p.start))
+        cgp = ev.get("cgroup_path") or self.cgroup_path(p.cgroup_id, p.start)
+        unit = ev.get("unit") or self.unit_from_cgroup(cgp)
         p.unit = unit
-        if any(x in unit for x in ("docker", "containerd", "kubepods", "libpod")):
+        if self.container_enabled:
+            p.container = parse_cgroup_path(cgp) if cgp else None
+            if p.container is None and not cgp and parent is not None:
+                p.container = parent.container          # không tra được cgroup: kế thừa từ cha
+        if p.container is not None or \
+                any(x in unit for x in ("docker", "containerd", "kubepods", "libpod")):
             p.tags.add("container")
         self.procs[pid] = p
         return p
@@ -301,4 +319,19 @@ class ProcTree:
         ev["auser"] = ev.get("auser") or util.username(ev.get("auid", AUDIT_UNSET))
         ev["corr_key"] = self.correlation_key(p, chain)
         ev["proc_start"] = p.start
+        c = p.container
+        if c is not None and not ev.get("container_id"):
+            meta = self.meta.lookup(c, ev.get("ts")) if self.meta else {}
+            ev["container_id"] = c.short_id
+            ev["container_full_id"] = c.id
+            ev["container_runtime"] = c.runtime
+            ev["container_label"] = label_of(c, meta)
+            ev["cgroup_path"] = c.cgroup
+            ev["pod_uid"] = c.pod_uid
+            for k in ("pod", "namespace", "container_name", "image"):
+                ev[k] = meta.get(k, "")
+            ev["container"] = True
+        elif ev.get("container_id"):
+            ev.setdefault("container_label", ev["container_id"])
+            ev["container"] = True
         return ev

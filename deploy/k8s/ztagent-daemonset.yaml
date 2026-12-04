@@ -1,0 +1,94 @@
+# ztagent trên mỗi nút Kubernetes (DaemonSet).
+#   kubectl apply -f deploy/k8s/ztagent-daemonset.yaml
+#   kubectl -n ztagent create secret generic ztagent-log-key --from-file=log.key=./log.key
+# Cảnh báo được ghi ra /var/log/ztagent/alerts.json trên NÚT để Wazuh agent của nút đọc.
+# Mặc định response.mode=monitor, dry_run=true (không hành động tự động).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ztagent
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ztagent-rules-local
+  namespace: ztagent
+data:
+  90-local.yaml: |
+    # Ghi đè cục bộ cho cụm (xem `ztagent suggest-exceptions`, `ztagent calibrate`)
+    overrides: []
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: ztagent
+  namespace: ztagent
+  labels: {app.kubernetes.io/name: ztagent}
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: ztagent}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 1}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: ztagent}
+    spec:
+      hostPID: true                 # thấy tiến trình của nút; getpid() là PID của nút (tự lọc sự kiện)
+      hostNetwork: true             # nft cô lập nút/người dùng phải nằm trong netns của nút
+      dnsPolicy: ClusterFirstWithHostNet
+      priorityClassName: system-node-critical
+      tolerations:
+        - operator: Exists          # chạy cả trên nút control-plane / nút có taint
+      terminationGracePeriodSeconds: 15
+      containers:
+        - name: ztagent
+          image: registry.example.local/ztagent:0.3.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - run
+            - -c
+            - /etc/ztagent/ztagent.yaml
+            - --set
+            - sensor.backend=native
+            - --set
+            - container.cgroup_root=/host/sys/fs/cgroup
+            - --set
+            - response.cgroup_root=/host/sys/fs/cgroup
+          securityContext:
+            # cần: bpf(), perf_event_open, mount tracefs, nsenter (cô lập container), nft.
+            # Có thể thay privileged bằng capabilities [BPF, PERFMON, SYS_ADMIN, SYS_PTRACE,
+            # NET_ADMIN, SYS_RESOURCE, DAC_READ_SEARCH] + seccomp/AppArmor Unconfined tùy bản phân phối.
+            privileged: true
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          volumeMounts:
+            - {name: btf, mountPath: /sys/kernel/btf, readOnly: true}
+            - {name: tracefs, mountPath: /sys/kernel/tracing}
+            - {name: cgroup, mountPath: /host/sys/fs/cgroup}
+            - {name: pod-logs, mountPath: /var/log/pods, readOnly: true}
+            - {name: container-logs, mountPath: /var/log/containers, readOnly: true}
+            - {name: docker-meta, mountPath: /var/lib/docker/containers, readOnly: true}
+            - {name: out, mountPath: /var/log/ztagent}
+            - {name: state, mountPath: /var/lib/ztagent}
+            - {name: log-key, mountPath: /etc/ztagent/log.key, subPath: log.key, readOnly: true}
+            - {name: rules-local, mountPath: /etc/ztagent/rules.d/90-local.yaml, subPath: 90-local.yaml, readOnly: true}
+          livenessProbe:
+            exec:
+              command: ["python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8787/health', timeout=3)"]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+      volumes:
+        - {name: btf, hostPath: {path: /sys/kernel/btf}}
+        - {name: tracefs, hostPath: {path: /sys/kernel/tracing}}
+        - {name: cgroup, hostPath: {path: /sys/fs/cgroup}}
+        - {name: pod-logs, hostPath: {path: /var/log/pods}}
+        - {name: container-logs, hostPath: {path: /var/log/containers}}
+        - {name: docker-meta, hostPath: {path: /var/lib/docker/containers, type: DirectoryOrCreate}}
+        - {name: out, hostPath: {path: /var/log/ztagent, type: DirectoryOrCreate}}
+        - {name: state, hostPath: {path: /var/lib/ztagent, type: DirectoryOrCreate}}
+        - name: log-key
+          secret: {secretName: ztagent-log-key, defaultMode: 0400}
+        - name: rules-local
+          configMap: {name: ztagent-rules-local}

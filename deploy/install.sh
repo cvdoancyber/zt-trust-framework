@@ -2,6 +2,10 @@
 # =====================================================================
 #  Cài đặt ztagent trên Ubuntu 22.04 / 24.04 (hoặc Debian 12)
 #  Dùng:  sudo ./deploy/install.sh [--no-start] [--wazuh] [--siem-ip <IP>] [--admin-cidr <CIDR>]
+#                                   [--backend native|bcc]
+#    --backend      native (mặc định): nạp sensors.bpf.o (CO-RE) dựng sẵn — chỉ cần python3,
+#                   PyYAML và nhân có BTF (/sys/kernel/btf/vmlinux); bcc: biên dịch lúc chạy
+#                   bằng BCC (cần python3-bpfcc + linux-headers, phù hợp nhân không có BTF)
 #    --wazuh        thêm cấu hình localfile + script active response cho Wazuh agent có sẵn
 #    --siem-ip      IP Wazuh manager/Elastic (được giữ khi cô lập nút)
 #    --admin-cidr   dải IP quản trị được SSH khi nút bị cô lập
@@ -15,6 +19,7 @@ START=1
 WAZUH=0
 SIEM_IP=""
 ADMIN_CIDR=""
+BACKEND="native"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -22,6 +27,7 @@ while [[ $# -gt 0 ]]; do
         --wazuh) WAZUH=1 ;;
         --siem-ip) SIEM_IP="$2"; shift ;;
         --admin-cidr) ADMIN_CIDR="$2"; shift ;;
+        --backend) BACKEND="$2"; shift ;;
         *) echo "Tham số không hợp lệ: $1"; exit 2 ;;
     esac
     shift
@@ -37,10 +43,19 @@ if (( KMAJ < 5 || (KMAJ == 5 && KMIN < 8) )); then
     die "nhân $KREL < 5.8: không hỗ trợ BPF ring buffer"
 fi
 
-log "1/6 Cài gói phụ thuộc (BCC, kernel headers, PyYAML, nftables)"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq python3 python3-yaml python3-bpfcc bpfcc-tools "linux-headers-${KREL}" nftables curl >/dev/null
+case "$BACKEND" in
+    native)
+        [[ -r /sys/kernel/btf/vmlinux ]] || die "nhân không có BTF (/sys/kernel/btf/vmlinux): dùng --backend bcc"
+        log "1/6 Cài gói phụ thuộc (PyYAML, nftables) — backend native CO-RE"
+        apt-get install -y -qq python3 python3-yaml nftables curl util-linux >/dev/null ;;
+    bcc)
+        log "1/6 Cài gói phụ thuộc (BCC, kernel headers, PyYAML, nftables)"
+        apt-get install -y -qq python3 python3-yaml python3-bpfcc bpfcc-tools "linux-headers-${KREL}" \
+            nftables curl util-linux >/dev/null ;;
+    *) die "--backend phải là native hoặc bcc" ;;
+esac
 
 log "2/6 Sao chép agent vào ${PREFIX}"
 mkdir -p "${PREFIX}" "${ETC}/rules.d" /var/log/ztagent /var/lib/ztagent
@@ -68,6 +83,13 @@ if [[ -n "${SIEM_IP}" ]]; then
 fi
 if [[ -n "${ADMIN_CIDR}" ]]; then
     sed -i "s|^  admin_cidrs: \[\]|  admin_cidrs: [${ADMIN_CIDR}]|" "${ETC}/ztagent.yaml"
+fi
+
+sed -i "s|^  backend: auto|  backend: ${BACKEND}|" "${ETC}/ztagent.yaml"
+if [[ ! -s "${ETC}/log.key" ]]; then          # khóa HMAC cho chuỗi toàn vẹn alerts.json
+    head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "${ETC}/log.key"; echo >> "${ETC}/log.key"
+    chmod 600 "${ETC}/log.key"
+    log "   đã sinh ${ETC}/log.key — sao chép sang máy SIEM để chạy 'ztagent verify-log'"
 fi
 
 log "4/6 Kiểm tra môi trường"

@@ -25,7 +25,8 @@ from .util import glob_any, user_groups
 
 LEVELS = ["ALLOW", "MONITOR", "RESTRICT", "ISOLATE"]
 RANK = {lvl: i for i, lvl in enumerate(LEVELS)}
-KINDS = ("process", "user", "host")
+KINDS = ("process", "user", "host", "container")
+DEFAULT_HALF_LIFE = {"process": 900, "user": 3600, "host": 3600, "container": 1800}
 
 
 def noisy_or(weights) -> float:
@@ -131,13 +132,15 @@ class TrustEngine:
         self.hostname = hostname
         self.model = TrustModel(tc["beta"], tc["thresholds"], tc["hysteresis_delta"])
         hl = tc["half_life_seconds"]
-        self.half_life = {k: float(hl[k]) for k in KINDS}
+        self.half_life = {k: float(hl.get(k, DEFAULT_HALF_LIFE[k])) for k in KINDS}
         self.lam = {k: math.log(2) / self.half_life[k] for k in KINDS}
         self.rho = float(tc["persistent_fraction"])
         self.gamma = float(tc["lineage_gamma"])
         self.depth = int(tc["lineage_depth"])
         self.omega = {"user": float(tc["weights"]["user"]), "host": float(tc["weights"]["host"]),
-                      "host_interactive": float(tc["weights"].get("host_interactive", 0.5))}
+                      "host_interactive": float(tc["weights"].get("host_interactive", 0.5)),
+                      "container": float(tc["weights"].get("container", 0.8)),
+                      "host_from_container": float(tc["weights"].get("host_from_container", 0.5))}
         self.eta = float(tc["anomaly_eta"])
         self.a_max = float(tc.get("anomaly_cap", 0.3))
         self.r_max = float(tc.get("max_risk_per_event", 1.0))
@@ -189,11 +192,19 @@ class TrustEngine:
             if pid <= 1 or glob_any(name, self.session_roots):
                 break
             out.append(("process", keys[d], self.gamma ** d, f"{name}({pid})"))
+        cid = ev.get("container_id")
+        if cid:
+            out.append(("container", cid, self.omega["container"],
+                        ev.get("container_label") or cid))
         ukey, ulabel = self.user_key(ev)
         out.append(("user", ukey, self.omega["user"], ulabel))
         w_host = self.omega["host"]
         if ev.get("interactive") and max_w < self.w_crit:
             w_host *= self.omega["host_interactive"]
+        if cid and max_w < self.w_crit:
+            # ranh giới container giảm (không triệt tiêu) ảnh hưởng lên nút; chỉ báo
+            # nghiêm trọng (w >= w_crit, vd thoát container, nạp module) vẫn tính đủ
+            w_host *= self.omega["host_from_container"]
         out.append(("host", self.hostname, w_host, self.hostname))
         return out
 
@@ -342,9 +353,12 @@ class TrustEngine:
                        key=lambda s: -s.risk())[:top]
         procs = sorted((s for (k, _), s in self.entities.items() if k == "process"),
                        key=lambda s: -s.risk())[:top]
+        conts = sorted((s for (k, _), s in self.entities.items() if k == "container"),
+                       key=lambda s: -s.risk())[:top]
         return {"host": self.entity_view(self.host), "posture": round(self.posture, 3),
                 "users": [self.entity_view(s) for s in users],
-                "processes": [self.entity_view(s) for s in procs]}
+                "processes": [self.entity_view(s) for s in procs],
+                "containers": [self.entity_view(s) for s in conts]}
 
     def authz(self, user_key: str | None, t: float) -> dict:
         self.host.decay_to(t, self.lam["host"])
