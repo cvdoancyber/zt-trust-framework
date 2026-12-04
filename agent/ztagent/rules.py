@@ -199,20 +199,81 @@ class Rule:
                          self.persistent, "rule")
 
 
+OVERRIDE_KEYS = {"weight", "enabled", "mitre", "tactic", "persistent", "description", "name",
+                 "event", "match", "match_any", "except", "except_add"}
+OVERRIDE_META = {"override", "id", "reason", "source"}
+
+
 class RuleEngine:
+    """Tập rule + lớp ghi đè (override).
+
+    Tệp YAML có thể là danh sách rule, hoặc dict với khóa ``rules`` và/hoặc
+    ``overrides``. Mỗi override tham chiếu một rule đã có theo ``override: <id>``
+    và chỉ được đổi các khóa trong OVERRIDE_KEYS; ``except_add`` NỐI THÊM ngoại lệ
+    thay vì thay thế. Override được áp dụng sau khi nạp xong mọi rule, theo thứ tự
+    tệp (rules.d/90-local.yaml thắng rules.d/50-calibrated.yaml), nên không phải sửa
+    tệp rule gốc khi hiệu chỉnh trọng số hay thêm ngoại lệ cho môi trường cụ thể.
+    """
+
     def __init__(self):
         self.rules: list = []
         self.by_type: dict = {}
+        self.all_rules: dict = {}
+        self.specs: dict = {}        # id -> spec gốc, theo thứ tự nạp
+        self.overrides: list = []    # [(nguồn, override)]
+        self.override_log: list = []
 
-    def load_specs(self, specs: list):
-        seen = {r.id for r in self.rules}
+    def load_specs(self, specs: list, source: str = "<inline>"):
         for spec in specs or []:
-            r = Rule(spec)
-            if r.id in seen:
-                raise ValueError(f"trùng id rule: {r.id}")
-            seen.add(r.id)
-            if r.enabled:
-                self.rules.append(r)
+            if not isinstance(spec, dict):
+                raise ValueError(f"{source}: phần tử rule phải là dict")
+            if "override" in spec:
+                self.add_override(spec, source)
+                continue
+            Rule(spec)                       # kiểm tra hợp lệ sớm, báo lỗi đúng tệp
+            rid = spec["id"]
+            if rid in self.specs:
+                raise ValueError(f"trùng id rule: {rid}")
+            self.specs[rid] = dict(spec)
+        self._build()
+
+    def add_override(self, ov: dict, source: str = "<inline>"):
+        rid = ov.get("override") or ov.get("id")
+        if not rid:
+            raise ValueError(f"{source}: override thiếu 'override: <id>'")
+        bad = set(ov) - OVERRIDE_KEYS - OVERRIDE_META
+        if bad:
+            raise ValueError(f"{source}: override {rid}: khóa không hỗ trợ {sorted(bad)}")
+        self.overrides.append((source, dict(ov, override=rid)))
+
+    def _build(self):
+        specs = {k: dict(v) for k, v in self.specs.items()}
+        log = []
+        for source, ov in self.overrides:
+            rid = ov["override"]
+            sp = specs.get(rid)
+            if sp is None:
+                log.append(f"{source}: BỎ QUA override cho rule không tồn tại {rid}")
+                continue
+            changed = []
+            for k, v in ov.items():
+                if k in OVERRIDE_META:
+                    continue
+                if k == "except_add":
+                    sp["except"] = _as_list(sp.get("except")) + _as_list(v)
+                else:
+                    sp[k] = v
+                changed.append(k)
+            log.append(f"{source}: {rid} <- {', '.join(sorted(changed)) or '(không đổi)'}")
+        built = []
+        for sp in specs.values():
+            try:
+                built.append(Rule(sp))
+            except ValueError as e:
+                raise ValueError(f"sau khi áp override: {e}") from None
+        self.all_rules = {r.id: r for r in built}
+        self.rules = [r for r in built if r.enabled]
+        self.override_log = log
         self._index()
 
     def load_paths(self, paths):
@@ -229,9 +290,16 @@ class RuleEngine:
             with open(f, "r", encoding="utf-8") as fh:
                 data = yaml.safe_load(fh) or []
             if isinstance(data, dict):
+                for ov in _as_list(data.get("overrides")):
+                    self.add_override(ov, f)
                 data = data.get("rules", [])
-            self.load_specs(data)
+            self.load_specs(data, f)
+        self._build()
         return files
+
+    def weights(self) -> dict:
+        """Trọng số hiện hành (sau override) của mọi rule, kể cả rule bị tắt."""
+        return {rid: r.weight for rid, r in self.all_rules.items()}
 
     def _index(self):
         self.by_type = {}

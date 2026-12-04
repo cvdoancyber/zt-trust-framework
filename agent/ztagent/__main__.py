@@ -236,6 +236,83 @@ def cmd_lint(args):
     print(f"OK: {len(eng.rules)} rule từ {len(files)} tệp")
     for k, v in sorted(by_tactic.items()):
         print(f"  {k or '(không)'}: {v}")
+    if eng.override_log:
+        print(f"Override ({len(eng.override_log)}):")
+        for line in eng.override_log:
+            print(f"  {line}")
+    return 0
+
+
+def _rule_engine(paths):
+    from .rules import RuleEngine
+    eng = RuleEngine()
+    eng.load_paths(paths)
+    return eng
+
+
+def cmd_calibrate(args):
+    """Hiệu chỉnh trọng số rule (MAP noisy-OR) từ cảnh báo có nhãn."""
+    from . import calib
+    eng = _rule_engine(args.rules)
+    prior = eng.weights()
+    windows = calib.load_windows(args.windows) if args.windows else []
+    views = []
+    for paths, default in ((args.benign, 0), (args.malicious, 1), (args.mixed, None)):
+        for v in calib.iter_alerts(paths or []):
+            v["_default"] = default
+            views.append(v)
+    samples = calib.build_samples(views, lambda v: calib.label_for(v, windows, v["_default"]),
+                                  set(prior))
+    pos = sum(s.y for s in samples)
+    print(f"Mẫu: {len(samples)} (độc hại {pos}, lành tính {len(samples) - pos}); "
+          f"rule có thể hiệu chỉnh: {len(prior)}")
+    if not samples:
+        print("Không có mẫu có nhãn — kiểm tra --benign/--malicious/--windows")
+        return 1
+    cv = {}
+    kappa = args.kappa
+    if kappa == "auto":
+        cv = calib.cross_validate(samples, prior, k=args.folds)
+        kappa = cv["best_kappa"]
+        print(f"Kiểm định chéo {args.folds}-fold, log-loss giữ lại: {cv['heldout_log_loss']} "
+              f"(trọng số chuyên gia: {cv['prior_heldout_log_loss']}) -> kappa={kappa}")
+    res = calib.fit_map(samples, prior, kappa=float(kappa))
+    res.cv = cv
+    print(f"Trên dữ liệu huấn luyện: chuyên gia {res.metrics['prior']} -> hiệu chỉnh {res.metrics['fitted']}")
+    changed = sorted(((r, prior.get(r, 0.5), res.weights[r], res.support[r]) for r in res.support),
+                     key=lambda x: -abs(x[2] - x[1]))
+    for rid, w0, w, (np_, nn) in changed[:args.show]:
+        print(f"  {rid:<12} w0={w0:.2f} -> w={w:.2f}  (độc hại {np_}, lành tính {nn})")
+    text = calib.overlay_yaml(res, min_support=args.min_support,
+                              note=f"Mẫu: {len(samples)}.")
+    if args.out:
+        calib.write_text(args.out, text)
+        print(f"Đã ghi overlay: {args.out}")
+    else:
+        print(text)
+    if args.report:
+        calib.write_text(args.report, json.dumps({
+            "samples": len(samples), "positives": pos, "kappa": res.kappa,
+            "iterations": res.iterations, "metrics": res.metrics, "cv": res.cv,
+            "weights": {r: {"prior": prior.get(r), "fitted": res.weights[r],
+                            "support": res.support[r]} for r in res.support}},
+            ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_suggest_exceptions(args):
+    """Đề xuất ngoại lệ (except_add) từ cảnh báo của giai đoạn học lành tính."""
+    from . import calib
+    weights = _rule_engine(args.rules).weights() if args.rules else {}
+    sugg = calib.suggest_exceptions(calib.iter_alerts(args.alerts), weights,
+                                    min_count=args.min_count)
+    text = calib.exceptions_yaml(sugg)
+    print(f"{len(sugg)} đề xuất (ngưỡng {args.min_count} lần)", file=sys.stderr)
+    if args.out:
+        calib.write_text(args.out, text)
+        print(f"Đã ghi: {args.out}", file=sys.stderr)
+    else:
+        print(text)
     return 0
 
 
@@ -298,6 +375,27 @@ def main(argv=None):
     lr = sub.add_parser("lint-rules", help="kiểm tra tệp rule")
     lr.add_argument("-r", "--rules", nargs="+", required=True)
     lr.set_defaults(func=cmd_lint)
+
+    cb = sub.add_parser("calibrate", help="hiệu chỉnh trọng số rule từ cảnh báo có nhãn (MAP)")
+    cb.add_argument("-r", "--rules", nargs="+", required=True, help="tệp/thư mục rule (kể cả rules.d)")
+    cb.add_argument("--benign", nargs="*", default=[], help="alerts.json của giai đoạn lành tính")
+    cb.add_argument("--malicious", nargs="*", default=[], help="alerts.json của kịch bản tấn công")
+    cb.add_argument("--mixed", nargs="*", default=[], help="alerts.json gán nhãn bằng --windows")
+    cb.add_argument("--windows", default="", help="CSV start,end,label[,host] hoặc zt-groundtruth.jsonl")
+    cb.add_argument("--kappa", default="auto", help="độ mạnh tiên nghiệm (số) hoặc auto")
+    cb.add_argument("--folds", type=int, default=5)
+    cb.add_argument("--min-support", type=int, default=5)
+    cb.add_argument("--show", type=int, default=15)
+    cb.add_argument("--out", default="", help="tệp overlay YAML (vd rules.d/50-calibrated.yaml)")
+    cb.add_argument("--report", default="", help="báo cáo JSON")
+    cb.set_defaults(func=cmd_calibrate)
+
+    se = sub.add_parser("suggest-exceptions", help="đề xuất ngoại lệ từ giai đoạn học")
+    se.add_argument("alerts", nargs="+")
+    se.add_argument("-r", "--rules", nargs="*", default=[])
+    se.add_argument("--min-count", type=int, default=20)
+    se.add_argument("--out", default="")
+    se.set_defaults(func=cmd_suggest_exceptions)
 
     args = p.parse_args(argv)
     _setup_logging(args.verbose)
