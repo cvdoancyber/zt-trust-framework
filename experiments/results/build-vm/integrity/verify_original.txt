@@ -1,0 +1,3 @@
+HỢP LỆ: 170 bản ghi có chuỗi, 0 bản ghi không có chuỗi, 1 epoch, 0 lỗi
+  epoch 6a5e170bec4c1021 bắt đầu tại ../experiments/results/build-vm/lab-run/alerts.json:1
+  cuối chuỗi: epoch=6a5e170bec4c1021 seq=170 mac=81a6c267aa11930bc8e49aa85febef793fa0a7571d2e5ed9e754a9ef8587e705

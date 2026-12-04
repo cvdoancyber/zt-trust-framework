@@ -1,0 +1,72 @@
+{
+  "open": {
+    "baseline_ns_median": 577.7,
+    "baseline_iqr": [
+      496.3,
+      610.3
+    ],
+    "ztagent_ns_median": 668.3,
+    "ztagent_iqr": [
+      646.8,
+      787.7
+    ],
+    "overhead_pct": 15.7,
+    "n": 7
+  },
+  "openw": {
+    "baseline_ns_median": 485.4,
+    "baseline_iqr": [
+      478.9,
+      537.5
+    ],
+    "ztagent_ns_median": 695.9,
+    "ztagent_iqr": [
+      639.0,
+      851.5
+    ],
+    "overhead_pct": 43.4,
+    "n": 7
+  },
+  "exec": {
+    "baseline_ns_median": 975295.2,
+    "baseline_iqr": [
+      935411.9,
+      985199.8
+    ],
+    "ztagent_ns_median": 1096973.8,
+    "ztagent_iqr": [
+      1089584.5,
+      1152135.4
+    ],
+    "overhead_pct": 12.5,
+    "n": 7
+  },
+  "connect": {
+    "baseline_ns_median": 52853.2,
+    "baseline_iqr": [
+      16349.5,
+      54361.5
+    ],
+    "ztagent_ns_median": 18053.5,
+    "ztagent_iqr": [
+      15056.5,
+      19754.5
+    ],
+    "overhead_pct": -65.8,
+    "n": 7
+  },
+  "stat": {
+    "baseline_ns_median": 269.7,
+    "baseline_iqr": [
+      258.6,
+      283.7
+    ],
+    "ztagent_ns_median": 297.2,
+    "ztagent_iqr": [
+      280.5,
+      371.6
+    ],
+    "overhead_pct": 10.2,
+    "n": 7
+  }
+}

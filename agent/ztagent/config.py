@@ -21,6 +21,17 @@ DEFAULTS: dict = {
         "posture_seconds": 300,
     },
     "sensor": {
+        "backend": "auto",              # auto | bcc | native
+        "native_object": "",
+        "file_open_hook": "auto",       # auto | fentry | syscall
+        "relative_paths": True,
+        "watch_names": [],
+        "iouring_ops": ["connect", "openat", "openat2", "renameat", "unlinkat", "symlinkat",
+                        "linkat", "socket", "accept"],
+        "dedup": {"file_seconds": 10, "connect_seconds": 30, "iouring_seconds": 5},
+        "reader_thread": True,
+        "queue_max": 200000,
+        "batch_size": 2000,
         "ringbuf_pages": 256,
         "poll_timeout_ms": 200,
         "watch_paths": [],
@@ -49,11 +60,12 @@ DEFAULTS: dict = {
     },
     "trust": {
         "beta": 0.6,
-        "half_life_seconds": {"process": 900, "user": 3600, "host": 3600},
+        "half_life_seconds": {"process": 900, "user": 3600, "host": 3600, "container": 1800},
         "persistent_fraction": 0.5,
         "lineage_gamma": 0.5,
         "lineage_depth": 3,
-        "weights": {"user": 1.0, "host": 1.0, "host_interactive": 0.5},
+        "weights": {"user": 1.0, "host": 1.0, "host_interactive": 0.5, "container": 0.8,
+                    "host_from_container": 0.5},
         "anomaly_eta": 0.1,
         "anomaly_cap": 0.3,
         "thresholds": {"allow": 80.0, "monitor": 60.0, "restrict": 40.0},
@@ -74,6 +86,7 @@ DEFAULTS: dict = {
         "novelty_min_count": 1,
     },
     "detectors": {
+        "priv_fallback": "auto",        # auto | on | off (phát hiện chuyển euid ở user space)
         "download_exec": {"enabled": True, "window_seconds": 120, "weight": 0.8,
                           "downloaders": [], "writable_dirs": []},
         "discovery_burst": {"enabled": True, "window_seconds": 120, "min_distinct": 4,
@@ -96,6 +109,9 @@ DEFAULTS: dict = {
         "backups": 5,
         "emit_process_levels": ["RESTRICT", "ISOLATE"],
         "emit_user_levels": ["ALLOW", "MONITOR", "RESTRICT", "ISOLATE"],
+        "emit_container_levels": ["MONITOR", "RESTRICT", "ISOLATE"],
+        "integrity": {"enabled": False, "key_file": "/etc/ztagent/log.key",
+                      "state_file": "chain.json", "persist_every": 1},
         "stdout": False,
     },
     "api": {"enabled": True, "listen": "127.0.0.1", "port": 8787,
@@ -111,6 +127,17 @@ DEFAULTS: dict = {
         "admin_cidrs": [],
         "never_kill": ["systemd", "init", "sshd", "sshd-session", "wazuh-*"],
         "never_restrict_uids": [0],
+        "isolate_container": True,
+        "container_action": "network",  # network | freeze | both
+        "cgroup_root": "/sys/fs/cgroup",
+    },
+    "container": {
+        "enabled": True,
+        "k8s_containers_log_dir": "/var/log/containers",
+        "k8s_pods_log_dir": "/var/log/pods",
+        "docker_containers_dir": "/var/lib/docker/containers",
+        "metadata_refresh_seconds": 30,
+        "cgroup_root": "",              # trống = tự tìm điểm gắn cgroup2 trong /proc/self/mounts
     },
 }
 

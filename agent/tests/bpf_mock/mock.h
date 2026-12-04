@@ -55,3 +55,12 @@ struct tracepoint__syscalls__sys_enter_memfd_create { int __syscall_nr; const ch
 struct tracepoint__syscalls__sys_enter_bpf { int __syscall_nr; int cmd; union bpf_attr *uattr; unsigned int size; };
 struct tracepoint__syscalls__sys_enter_kill { int __syscall_nr; pid_t pid; int sig; };
 struct tracepoint__io_uring__io_uring_create { int fd; void *ctx; u32 sq_entries; u32 cq_entries; u32 flags; };
+/* bổ sung cho các probe mới (fentry security_file_open, io_uring submit) */
+struct vfsmount;
+struct dentry;
+struct path { struct vfsmount *mnt; struct dentry *dentry; };
+struct file { unsigned int f_mode; unsigned int f_flags; struct path f_path; };
+long bpf_d_path(struct path *path, char *buf, u32 sz);
+#define KFUNC_PROBE(fn, ...) int kfunc__##fn(__VA_ARGS__)
+struct tracepoint__io_uring__io_uring_submit_req { void *ctx; void *req; u64 user_data; u8 opcode; u64 flags; bool sq_thread; };
+struct tracepoint__io_uring__io_uring_submit_sqe { void *ctx; void *req; u8 opcode; u64 user_data; u32 flags; };

@@ -16,7 +16,7 @@ import threading
 import time
 
 from .baseline import Baseline
-from .detectors import DetectorSet
+from .detectors import DetectorSet, PrivTracker
 from .events import normalize
 from .output import Output
 from .posture import Posture
@@ -49,6 +49,10 @@ class Agent:
         self.output = Output(cfg, self.hostname, log_dir)
         self.responder = Responder(cfg, self.proctree)
         self.sensor = None
+        pf = cfg.get("detectors", {}).get("priv_fallback", "auto")
+        pf = {True: "on", False: "off"}.get(pf, str(pf))   # YAML 1.1: on/off không trích dẫn -> bool
+        self.priv_fallback_mode = pf                 # auto | on | off
+        self.priv_tracker = PrivTracker() if pf != "off" else None
         self.started = start_ts or time.time()
         self.stats = {"events": 0, "alerts": 0, "trust_changes": 0, "dropped": 0,
                       "submitted": 0, "by_type": {}}
@@ -108,15 +112,23 @@ class Agent:
             bt[ev["type"]] = bt.get(ev["type"], 0) + 1
             if ev["type"] == "exit":
                 self.proctree.on_exit(ev["pid"], ev["ts"])
+                if self.priv_tracker is not None:
+                    self.priv_tracker.forget(ev["pid"])
                 return []
             self.proctree.enrich(ev)
             self._resolve_targets(ev)
             records = []
+            if self._priv_fallback_active():
+                synth = self.priv_tracker.observe(ev)
+                if synth is not None:
+                    records += self.handle(synth)     # sự kiện "priv" tổng hợp đi qua rule ZT-PRV-*
             if self.output.telemetry is not None:
                 self.output.write(self.output.telemetry_record(ev))
 
             indicators = self.rules.evaluate(ev)
             indicators += self.detectors.process(ev, indicators)
+            if self.rules.det_except:
+                indicators = self.rules.filter_detectors(ev, indicators)
             indicators = self._damp_repeats(ev, indicators)
             anomaly = self.baseline.novelty(ev)
             self.baseline.update(ev, bool(indicators))
@@ -126,7 +138,7 @@ class Agent:
                 self.sensor.request_watch_refresh()      # tài khoản mới -> cập nhật danh sách home
 
             if not indicators and anomaly <= 0:
-                return []                                # sự kiện sạch: không cộng rủi ro
+                return records                           # sự kiện sạch: không cộng rủi ro
             res = self.trust.apply(ev, indicators, anomaly)
             if indicators or (self.emit_novelty and anomaly >= self.novelty_alert_min):
                 rec = self.output.alert_record(ev, indicators, res)
@@ -136,6 +148,14 @@ class Agent:
             records += self._handle_changes(res["changes"], ev)
             self.last_records = records
             return records
+
+    def _priv_fallback_active(self) -> bool:
+        if self.priv_tracker is None:
+            return False
+        if self.priv_fallback_mode == "on":
+            return True
+        # auto: chỉ bật khi đang chạy thật và cảm biến không có probe commit_creds trong nhân
+        return self.sensor is not None and not getattr(self.sensor, "priv_probe", True)
 
     def _damp_repeats(self, ev: dict, indicators: list) -> list:
         """Bằng chứng lặp lại (cùng tiến trình, cùng kỹ thuật MITRE trong cửa sổ W) không độc lập:

@@ -1,0 +1,19 @@
+{
+  "workload": "experiments/benign/run_benign.sh, DURATION=2 phút (cùng tải cho cả hai lần)",
+  "before": {
+    "alerts_in_window": 7,
+    "by_indicator": {
+      "ZT-EXE-004": 6,
+      "DET-DLX": 6,
+      "DET-DSC": 1,
+      "DET-KC": 1
+    },
+    "window_s": 121
+  },
+  "after_exceptions": {
+    "alerts_in_window": 0,
+    "window_s": 121,
+    "overlay": "60-exceptions.yaml"
+  },
+  "caveat": "cùng một tải lành tính được dùng để học và để đo lại (trong mẫu); đánh giá thật cần tách giai đoạn học và giai đoạn đánh giá"
+}

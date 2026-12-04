@@ -1,0 +1,232 @@
+{
+  "kernel": "6.18.44-fc-v1252",
+  "backend": "native",
+  "file_tier": "syscall",
+  "priv_probe": false,
+  "load_seconds": 0.87,
+  "programs": {
+    "fentry__security_file_open": "lỗi: verifier từ chối fentry__security_file_open: Operation not permitted",
+    "fentry__commit_creds": "lỗi: verifier từ chối fentry__commit_creds: Operation not permitted",
+    "kprobe__commit_creds": "lỗi: nhân không có PMU kprobe (CONFIG_KPROBES?)",
+    "tp__sched_process_exec": "đã gắn",
+    "tp__sched_process_exit": "đã gắn",
+    "tp__sys_enter_execve": "đã gắn",
+    "tp__sys_exit_execve": "đã gắn",
+    "tp__sys_enter_execveat": "đã gắn",
+    "tp__sys_exit_execveat": "đã gắn",
+    "tp__sys_enter_openat": "đã gắn",
+    "tp__sys_enter_openat2": "đã gắn",
+    "tp__sys_enter_open": "đã gắn",
+    "tp__sys_enter_creat": "đã gắn",
+    "tp__sys_enter_unlinkat": "đã gắn",
+    "tp__sys_enter_unlink": "đã gắn",
+    "tp__sys_enter_renameat2": "đã gắn",
+    "tp__sys_enter_renameat": "đã gắn",
+    "tp__sys_enter_rename": "đã gắn",
+    "tp__sys_enter_fchmodat": "đã gắn",
+    "tp__sys_enter_fchmodat2": "đã gắn",
+    "tp__sys_enter_chmod": "đã gắn",
+    "tp__sys_enter_fchmod": "đã gắn",
+    "tp__inet_sock_set_state": "đã gắn",
+    "tp__sys_enter_bind": "đã gắn",
+    "tp__module_load": "không có tracepoint",
+    "tp__sys_enter_ptrace": "đã gắn",
+    "tp__sys_enter_memfd_create": "đã gắn",
+    "tp__sys_enter_bpf": "đã gắn",
+    "tp__io_uring_create": "đã gắn",
+    "tp__io_uring_submit_req": "đã gắn",
+    "tp__io_uring_submit_sqe": "không có tracepoint",
+    "tp__sys_enter_kill": "đã gắn"
+  },
+  "results": [
+    {
+      "probe": "exec",
+      "action": "exec /bin/sh -c true <marker>",
+      "pass": true,
+      "latency_ms": 1.5,
+      "event": {
+        "type": "exec",
+        "comm": "sh",
+        "cmdline": "/bin/sh -c true ztst1400"
+      }
+    },
+    {
+      "probe": "open-write",
+      "action": "ghi tệp trong thư mục giám sát",
+      "pass": true,
+      "latency_ms": 10.9,
+      "event": {
+        "type": "open",
+        "path": "/tmp/zt-selftest/w-ztst1400.txt",
+        "via": "syscall",
+        "comm": "python3"
+      }
+    },
+    {
+      "probe": "open-read",
+      "action": "đọc tệp trong thư mục giám sát",
+      "pass": true,
+      "latency_ms": 9.6,
+      "event": {
+        "type": "open",
+        "path": "/tmp/zt-selftest/w-ztst1400.txt",
+        "via": "syscall",
+        "comm": "python3"
+      }
+    },
+    {
+      "probe": "open-relative",
+      "action": "đọc tệp bằng đường dẫn TƯƠNG ĐỐI (cwd = thư mục giám sát)",
+      "pass": true,
+      "latency_ms": 9.4,
+      "event": {
+        "type": "open",
+        "path": "/tmp/zt-selftest/zt-secret.txt",
+        "via": "syscall",
+        "comm": "python3"
+      }
+    },
+    {
+      "probe": "rename",
+      "action": "đổi tên tệp",
+      "pass": true,
+      "latency_ms": 9.3,
+      "event": {
+        "type": "rename",
+        "path": "/tmp/zt-selftest/r-ztst1400.txt",
+        "via": "syscall",
+        "comm": "python3"
+      }
+    },
+    {
+      "probe": "unlink",
+      "action": "xóa tệp",
+      "pass": true,
+      "latency_ms": 9.4,
+      "event": {
+        "type": "unlink",
+        "path": "/tmp/zt-selftest/r-ztst1400.txt",
+        "via": "syscall",
+        "comm": "python3"
+      }
+    },
+    {
+      "probe": "chmod-suid",
+      "action": "đặt bit SUID cho tệp tạm",
+      "pass": true,
+      "latency_ms": 9.6,
+      "event": {
+        "type": "chmod",
+        "path": "/tmp/zt-selftest/s-ztst1400",
+        "comm": "python3"
+      }
+    },
+    {
+      "probe": "connect",
+      "action": "kết nối TCP tới 127.0.0.1:37501",
+      "pass": true,
+      "latency_ms": 16.8,
+      "event": {
+        "type": "connect",
+        "comm": "python3",
+        "dport": 37501,
+        "sport": 0
+      }
+    },
+    {
+      "probe": "bind",
+      "action": "bind cổng 47400",
+      "pass": true,
+      "latency_ms": 21.3,
+      "event": {
+        "type": "bind",
+        "comm": "python3",
+        "sport": 47400
+      }
+    },
+    {
+      "probe": "memfd",
+      "action": "memfd_create",
+      "pass": true,
+      "latency_ms": 19.0,
+      "event": {
+        "type": "memfd",
+        "path": "zt-selftest",
+        "comm": "python3"
+      }
+    },
+    {
+      "probe": "ptrace",
+      "action": "PTRACE_ATTACH vào tiến trình con",
+      "pass": true,
+      "latency_ms": 25.7,
+      "event": {
+        "type": "ptrace",
+        "comm": "python3"
+      }
+    },
+    {
+      "probe": "bpf",
+      "action": "bpf(BPF_PROG_LOAD) từ tiến trình khác",
+      "pass": true,
+      "latency_ms": 15.6,
+      "event": {
+        "type": "bpf",
+        "comm": "python3"
+      }
+    },
+    {
+      "probe": "kill",
+      "action": "gửi SIGCONT (vô hại) tới tiến trình được bảo vệ (selftest)",
+      "pass": true,
+      "latency_ms": 14.8,
+      "event": {
+        "type": "kill",
+        "comm": "python3"
+      }
+    },
+    {
+      "probe": "iouring",
+      "action": "io_uring_setup",
+      "pass": true,
+      "latency_ms": 14.5,
+      "event": {
+        "type": "iouring",
+        "comm": "python3"
+      }
+    },
+    {
+      "probe": "iouring-op",
+      "action": "IORING_OP_OPENAT qua io_uring (không đi qua syscall open)",
+      "pass": true,
+      "latency_ms": 14.5,
+      "event": {
+        "type": "iouring_op",
+        "op": "openat",
+        "comm": "python3"
+      }
+    },
+    {
+      "probe": "iouring-open-path",
+      "action": "đường dẫn của tệp mở qua io_uring (cần fentry)",
+      "pass": false,
+      "latency_ms": null,
+      "event": null
+    }
+  ],
+  "stats": {
+    "dropped": 0,
+    "submitted": 31,
+    "dedup_suppressed": 0,
+    "relative_hits": 1,
+    "iouring_ops": 1,
+    "queue_len": 0,
+    "queue_dropped": 0,
+    "rel_unresolved": 0,
+    "rel_filtered": 0,
+    "file_tier": "syscall",
+    "priv_probe": false,
+    "backend": "native"
+  },
+  "events_seen": 46
+}

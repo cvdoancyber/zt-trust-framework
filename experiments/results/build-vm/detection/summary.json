@@ -1,0 +1,11 @@
+{
+  "steps": 32,
+  "detected": 32,
+  "tpr": 1.0,
+  "mttd_median_s": 0.0004,
+  "mttd_p95_s": 0.011,
+  "benign_hours_clean": 0.0335,
+  "benign_alerts_ge_medium": 7,
+  "benign_degrades_ge_restrict": 12,
+  "window_s": 30.0
+}
