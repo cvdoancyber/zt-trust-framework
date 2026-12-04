@@ -1,0 +1,6 @@
+KHÔNG HỢP LỆ: 169 bản ghi có chuỗi, 0 bản ghi không có chuỗi, 1 epoch, 3 lỗi
+  epoch 6a5e170bec4c1021 bắt đầu tại /tmp/ztlab/tampered.json:1
+  LỖI /tmp/ztlab/tampered.json:2 seq=2: MAC sai (nội dung bị sửa hoặc khóa không đúng)
+  LỖI /tmp/ztlab/tampered.json:60 seq=61: đứt chuỗi: mong đợi seq=60
+  LỖI /tmp/ztlab/tampered.json:60 seq=61: prev không khớp MAC bản ghi trước
+  cuối chuỗi: epoch=6a5e170bec4c1021 seq=170 mac=81a6c267aa11930bc8e49aa85febef793fa0a7571d2e5ed9e754a9ef8587e705

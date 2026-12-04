@@ -1,5 +1,7 @@
 # Hướng dẫn triển khai lab và chạy thực nghiệm
 
+> Bản Word đầy đủ của tài liệu hệ thống hóa (lý thuyết, mô hình toán học với công thức dạng phương trình Word, kiến trúc, hiện thực, thực nghiệm, hướng dẫn): [`He_thong_hoa_luan_van_ZeroTrust_eBPF_SIEM.docx`](He_thong_hoa_luan_van_ZeroTrust_eBPF_SIEM.docx). Mở bằng Microsoft Word và chọn cập nhật trường để làm mới mục lục.
+
 Tài liệu này dẫn từ con số 0 đến khi thấy cảnh báo Zero Trust trên Wazuh và có số liệu cho
 Chương 5. Thời gian ước tính: 3–4 giờ cho lần đầu.
 
@@ -53,18 +55,32 @@ Kiểm tra trên dashboard: *Agents* → `web01` ở trạng thái *Active*.
 ### 2.2. Cài ztagent
 
 ```bash
-git clone <kho-mã-của-bạn> zt-trust-framework   # hoặc giải nén gói zip
+git clone https://github.com/cvdoancyber/zt-trust-framework.git
 cd zt-trust-framework
 sudo ./deploy/install.sh --wazuh --siem-ip 192.168.56.10 --admin-cidr 192.168.56.0/24
-sudo ztagent check
-sudo journalctl -u ztagent -f        # chờ dòng "đã nạp chương trình eBPF"
+sudo ztagent check --load            # môi trường + nạp thử từng chương trình eBPF
+sudo ztagent selftest                # kiểm chứng từng cảm biến (cần dừng agent trước: systemctl stop ztagent)
+sudo journalctl -u ztagent -f        # chờ dòng "chương trình eBPF đã gắn"
 sudo tail -f /var/log/ztagent/alerts.json
 ```
 
-`install.sh` làm 6 việc: cài `python3-bpfcc bpfcc-tools linux-headers-$(uname -r) python3-yaml
-nftables`; chép agent vào `/opt/ztagent`; tạo `/etc/ztagent/ztagent.yaml`, `rules.d/`, token API;
-cài unit systemd và PEP `/usr/local/sbin/zt-pam-check`; với `--wazuh` thêm `<localfile>` đọc
-`/var/log/ztagent/alerts.json` và script Active Response; khởi động dịch vụ.
+`install.sh` làm 6 việc: cài phụ thuộc theo backend — **native** (mặc định: `python3-yaml
+nftables`, yêu cầu `/sys/kernel/btf/vmlinux`) hoặc **bcc** (`--backend bcc`: thêm `python3-bpfcc
+bpfcc-tools linux-headers-$(uname -r)` cho nhân không có BTF); chép agent (kèm `sensors.bpf.o` dựng
+sẵn) vào `/opt/ztagent`; tạo `/etc/ztagent/ztagent.yaml`, `rules.d/`, token API và khóa HMAC
+`/etc/ztagent/log.key`; cài unit systemd và PEP `/usr/local/sbin/zt-pam-check`; với `--wazuh` thêm
+`<localfile>` đọc `/var/log/ztagent/alerts.json` và script Active Response; khởi động dịch vụ.
+
+**Đọc kết quả `selftest`.** Mỗi probe in PASS/FAIL và độ trễ từ thao tác tới khi sự kiện tới user
+space. Dòng `file_tier` cho biết tầng giám sát tệp: `fentry` (tầng A — đường dẫn tuyệt đối từ
+`bpf_d_path`, bao phủ cả io_uring và đường dẫn tương đối) hoặc `syscall` (tầng B — tracepoint,
+so khớp tên trong nhân, phân giải đường dẫn tương đối qua `/proc`). Nếu `fentry__*` báo
+`Operation not permitted`, nhân/môi trường không cho phép BPF trampoline (ví dụ một số VM hoặc
+lockdown); agent vẫn chạy ở tầng B. Ghi lại kết quả này vào chương 5 (điều kiện thực nghiệm).
+
+**Biên dịch lại đối tượng eBPF** (khi sửa `sensors.bpf.c`): `sudo apt install clang llvm` rồi
+`make bpf` (tương đương `python3 -m ztagent build-bpf`); `--regen-header` sinh lại
+`vmlinux_zt.h` từ BTF của nhân đang chạy.
 
 **Giai đoạn học baseline.** Mặc định 24 giờ (`baseline.learning_hours`). Với lab, có thể đặt
 2–4 giờ rồi để máy chạy tải hợp lệ (bước 6) trước khi chạy kịch bản tấn công.
@@ -167,16 +183,80 @@ lặp ≥ 10 lần, báo cáo trung bình ± khoảng tin cậy 95% và p-value 
 - Biểu đồ đường Trust Score: rule `110010` (heartbeat), trục Y = trung bình `data.zt.trust.host`
   (cần bước 3.1), chia theo `agent.name`.
 
+### 6.6. Giai đoạn học: gợi ý ngoại lệ và hiệu chỉnh trọng số
+
+Sau giai đoạn chạy tải hợp lệ (bước 6.1), dùng chính nhật ký cảnh báo để giảm báo động nhầm:
+
+```bash
+# (a) ngoại lệ cho cảnh báo lặp lại trong giai đoạn học (rule ZT-* và bộ phát hiện DET-*)
+sudo ztagent suggest-exceptions /var/log/ztagent/alerts.json -r /etc/ztagent/rules.d \
+     --min-count 20 --out /tmp/60-exceptions.yaml
+# (b) hiệu chỉnh trọng số theo nhãn ground truth (tách dữ liệu hiệu chỉnh khỏi dữ liệu đánh giá cuối)
+sudo ztagent calibrate -r /etc/ztagent/rules.d --mixed /var/log/ztagent/alerts.json \
+     --windows /var/log/zt-groundtruth.jsonl --kappa auto --out /tmp/50-calibrated.yaml \
+     --report /tmp/calibration-report.json
+# xem xét từng mục rồi mới áp dụng
+sudo cp /tmp/60-exceptions.yaml /tmp/50-calibrated.yaml /etc/ztagent/rules.d/
+sudo ztagent lint-rules -r /etc/ztagent/rules.d && sudo systemctl restart ztagent
+```
+
+Toàn bộ quy trình (học → tấn công → đề xuất) được gói trong
+`sudo ZT_LAB=1 ./experiments/calibration/run_calibration.sh`. Tệp overlay chỉ chứa phần ghi đè
+(`overrides`, `except_add`, `detector_exceptions`), không sửa `default.yaml`. Trọng số hiệu chỉnh chỉ
+đáng tin khi số mẫu đủ lớn: xem `calibration-report.json` (log-loss trên tập giữ lại của kiểm định
+chéo so với trọng số chuyên gia).
+
+### 6.7. Kiểm tra toàn vẹn nhật ký
+
+Mỗi bản ghi trong `alerts.json` mang `zt.chain` (epoch, seq, prev, mac = HMAC-SHA256). Sao chép
+`/etc/ztagent/log.key` sang máy SIEM (kênh an toàn) và kiểm tra định kỳ:
+
+```bash
+ztagent verify-log alerts.json.2 alerts.json.1 alerts.json --key-file log.key
+```
+
+Kết quả liệt kê các epoch (mỗi lần agent khởi động lại mà mất trạng thái chuỗi) và mọi lỗi: MAC sai
+(sửa nội dung), đứt `seq`/`prev` (xóa, chèn, đổi thứ tự). Cắt bỏ phần đuôi không tự lộ ra trong một
+tệp — đối chiếu `seq` của heartbeat cuối cùng đã tới SIEM.
+
+### 6.8. Container và Kubernetes
+
+Trên nút chạy Docker/containerd/CRI-O/podman, agent tự nhận diện container từ cgroup v2 (thực thể
+`container` trong Trust Score, trường ECS `container.*`, `orchestrator.*`). Với `response.mode:
+local`, mức ISOLATE của container kích hoạt `container_action`: `network` (bảng nft chặn mọi lưu
+lượng trừ loopback bên trong network namespace của container; với hostNetwork thì chặn theo
+`socket cgroupv2`), `freeze` (`cgroup.freeze=1`, giữ nguyên trạng thái cho điều tra) hoặc `both`.
+
+Triển khai trên cụm Kubernetes:
+
+```bash
+docker build -f deploy/k8s/Dockerfile -t <registry>/ztagent:0.3.0 . && docker push <registry>/ztagent:0.3.0
+head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > log.key
+kubectl apply -f deploy/k8s/ztagent-daemonset.yaml        # sửa image trước khi apply
+kubectl -n ztagent create secret generic ztagent-log-key --from-file=log.key=./log.key
+kubectl -n ztagent logs ds/ztagent | grep "chương trình eBPF đã gắn"
+```
+
+DaemonSet dùng `hostPID` (PID của nút để tự lọc sự kiện), `hostNetwork` (nft của nút), gắn
+`/sys/kernel/btf`, `/sys/kernel/tracing`, cgroup2 của nút tại `/host/sys/fs/cgroup`, thư mục
+`/var/log/pods`, `/var/log/containers` (tên pod/namespace/container) và ghi cảnh báo ra
+`/var/log/ztagent` của nút cho Wazuh agent đọc. Các manifest mới được kiểm tra cú pháp; cần chạy thử
+trên cụm lab trước khi dùng.
+
 ## 7. Xử lý sự cố
 
 | Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
 | --- | --- | --- |
-| `Failed to compile BPF module` kèm `struct bpf_timer` / `bpf_wq` | Bản BCC cũ hơn header nhân (gói 0.18 trên 22.04, 0.29 với nhân HWE mới) | Dùng nhân GA của bản phân phối, hoặc cài BCC mới từ mã nguồn upstream |
+| `nhân không có BTF` | Nhân biên dịch không có `CONFIG_DEBUG_INFO_BTF` | Dùng `--backend bcc` (cần headers) hoặc nhân của bản phân phối (Ubuntu ≥ 20.10, Debian 11+ có BTF) |
+| `fentry__*: Operation not permitted` | Môi trường chặn BPF trampoline (một số VM, lockdown, seccomp của container) | Bình thường: agent dùng tầng B (`file_tier: syscall`) và `PrivTracker`; ghi nhận trong báo cáo |
+| `không gắn được tracepoint` / thiếu tracefs | `/sys/kernel/tracing` chưa được mount | `mount -t tracefs nodev /sys/kernel/tracing` (agent tự thử mount khi chạy bằng root) |
+| `Failed to compile BPF module` kèm `struct bpf_timer` / `bpf_wq` (backend bcc) | Bản BCC cũ hơn header nhân | Chuyển sang backend native, hoặc cài BCC mới từ mã nguồn upstream |
+| `verify-log` báo MAC sai trên mọi bản ghi | Dùng sai khóa | Kiểm tra `/etc/ztagent/log.key` trên nút và bản sao trên SIEM |
 | `ztagent check` báo thiếu headers | Chưa cài `linux-headers-$(uname -r)` | `apt install linux-headers-$(uname -r)`; khởi động lại nếu vừa nâng nhân |
 | Probe bị báo "không khả dụng" | Tracepoint không tồn tại trên nhân đó | Bình thường với `open`, `rename`, `chmod` trên arm64; các probe khác vẫn chạy |
 | `dropped` tăng trong heartbeat | Ring buffer đầy khi tải cao | Tăng `sensor.ringbuf_pages` (512, 1024); xem lại các tiền tố `/home/` quá rộng |
 | Wazuh không nhận bản ghi | `<localfile>` sai đường dẫn, quyền đọc | `grep ztagent /var/ossec/logs/ossec.log`; kiểm tra `/var/log/ztagent/alerts.json` có dữ liệu |
 | Rule không khớp | Sai tên trường | `wazuh-logtest` với dòng mẫu; trường lồng nhau dùng dấu chấm (`zt.rule.id`) |
 | Active Response không chạy | AR bị tắt trên agent, thiếu quyền script | `active-responses.log`; `ls -l /var/ossec/active-response/bin/zt-response.py` (root:wazuh 750) |
-| Quá nhiều MONITOR khi mới cài | Đang học baseline hoặc thiếu ngoại lệ cho ứng dụng | Đợi hết `learning_hours`; thêm `except` vào rule tương ứng trong `/etc/ztagent/rules.d/` |
+| Quá nhiều MONITOR khi mới cài | Đang học baseline hoặc thiếu ngoại lệ cho ứng dụng | Đợi hết `learning_hours`; chạy `ztagent suggest-exceptions` (mục 6.6) và đặt overlay vào `/etc/ztagent/rules.d/` |
 | Bị khóa sudo do PAM | Trust Score < `MIN_TRUST` | Từ phiên root khác: `ztagent ack --entity user --id <uid>` hoặc bỏ dòng pam_exec |

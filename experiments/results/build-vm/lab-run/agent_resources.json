@@ -1,0 +1,13 @@
+{
+  "benign_phase": {
+    "seconds": 121.5,
+    "cpu_seconds": 0.18,
+    "cpu_percent_of_one_core": 0.15
+  },
+  "eval_phase": {
+    "seconds": 186.8,
+    "cpu_seconds": 0.47,
+    "cpu_percent_of_one_core": 0.25
+  },
+  "peak_rss_kb": 134868
+}

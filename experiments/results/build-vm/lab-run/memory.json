@@ -1,0 +1,13 @@
+{
+  "agent_full_pipeline_after_btf_release": {
+    "VmRSS_kB": 50468,
+    "VmHWM_kB": 133544
+  },
+  "sensor_only_after_btf_release": {
+    "VmRSS_kB": 49816
+  },
+  "lab_run_before_fix": {
+    "VmHWM_kB": 134868
+  },
+  "note": "VmHWM là đỉnh lúc nạp (phân tích BTF vmlinux); sau release_btf() bộ nhớ thường trú ~50 MB"
+}

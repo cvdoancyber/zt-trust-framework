@@ -87,13 +87,39 @@ def main():
     per_tech = defaultdict(lambda: {"n": 0, "hit": 0, "mttd": [], "min_host": []})
     rows = []
     benign_secs, benign_fp, benign_deg = 0.0, 0, 0
+    # Khoảng lành tính có thể chạy song song với kịch bản tấn công (tải nền). Phần chồng lấn
+    # [start-1, end+window] của mọi bước tấn công bị loại khỏi cả thời lượng lẫn số cảnh báo
+    # lành tính, để cảnh báo của tấn công không bị tính thành báo động nhầm.
+    attack_iv = []
+    for g in gt:
+        if g["technique"] != "benign":
+            attack_iv.append((float(g["start"]) - 1.0, float(g["end"]) + a.window))
+    attack_iv.sort()
+    merged = []
+    for lo, hi in attack_iv:
+        if merged and lo <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], hi)
+        else:
+            merged.append([lo, hi])
+
+    def in_attack(t):
+        return any(lo <= t <= hi for lo, hi in merged)
+
+    def clean_secs(s, e):
+        tot = e - s
+        for lo, hi in merged:
+            tot -= max(0.0, min(e, hi) - max(s, lo))
+        return max(tot, 0.0)
+
     for g in gt:
         tech, s, e = g["technique"], float(g["start"]), float(g["end"])
         if tech == "benign":
-            benign_secs += e - s
-            benign_fp += sum(1 for t, _, _, sev, _ in alerts if s <= t <= e and SEV.get(sev, 0) >= 2)
+            benign_secs += clean_secs(s, e)
+            benign_fp += sum(1 for t, _, _, sev, _ in alerts
+                             if s <= t <= e and not in_attack(t) and SEV.get(sev, 0) >= 2)
             benign_deg += sum(1 for t, ent, lvl, d in trust
-                              if s <= t <= e and d == "degrade" and RANK.get(lvl, 0) >= 2)
+                              if s <= t <= e and not in_attack(t) and d == "degrade"
+                              and RANK.get(lvl, 0) >= 2)
             continue
         lo, hi = s - 1.0, e + a.window
         hits = [t for t, mitre, rules, _, _ in alerts
@@ -139,8 +165,21 @@ def main():
               f"{st.median(all_mttd) if all_mttd else 0:.2f} | {pct(all_mttd, 0.95) or 0:.2f} | |")
     if benign_secs > 0:
         h = benign_secs / 3600
-        print(f"\nBenign: {h:.2f} giờ, cảnh báo >= medium: {benign_fp} ({benign_fp / h:.2f}/giờ), "
-              f"lần suy giảm xuống >= RESTRICT: {benign_deg}")
+        print(f"\nBenign (đã loại phần chồng lấn với tấn công): {h:.3f} giờ, cảnh báo >= medium: "
+              f"{benign_fp} ({benign_fp / h:.2f}/giờ), lần suy giảm xuống >= RESTRICT: {benign_deg}")
+    try:
+        os.makedirs(a.out, exist_ok=True)
+        with open(os.path.join(a.out, "summary.json"), "w", encoding="utf-8") as fh:
+            json.dump({"steps": tot_n, "detected": tot_hit,
+                       "tpr": round(tot_hit / tot_n, 4) if tot_n else None,
+                       "mttd_median_s": round(st.median(all_mttd), 4) if all_mttd else None,
+                       "mttd_p95_s": round(pct(all_mttd, 0.95) or 0, 4) if all_mttd else None,
+                       "benign_hours_clean": round(benign_secs / 3600, 4),
+                       "benign_alerts_ge_medium": benign_fp,
+                       "benign_degrades_ge_restrict": benign_deg,
+                       "window_s": a.window}, fh, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
 
     if a.wazuh_alerts:
         lat = []
