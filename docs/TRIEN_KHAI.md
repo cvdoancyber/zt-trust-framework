@@ -1,5 +1,7 @@
 # Hướng dẫn triển khai lab và chạy thực nghiệm
 
+> Bản Word đầy đủ của tài liệu hệ thống hóa (lý thuyết, mô hình toán học với công thức dạng phương trình Word, kiến trúc, hiện thực, thực nghiệm, hướng dẫn): [`He_thong_hoa_luan_van_ZeroTrust_eBPF_SIEM.docx`](He_thong_hoa_luan_van_ZeroTrust_eBPF_SIEM.docx). Mở bằng Microsoft Word và chọn cập nhật trường để làm mới mục lục.
+
 Tài liệu này dẫn từ con số 0 đến khi thấy cảnh báo Zero Trust trên Wazuh và có số liệu cho
 Chương 5. Thời gian ước tính: 3–4 giờ cho lần đầu.
 
