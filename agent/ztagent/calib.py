@@ -346,7 +346,7 @@ def exception_signature(view: dict) -> tuple:
 
 
 def suggest_exceptions(views, rule_weights: dict | None = None, min_count: int = 20,
-                       only_prefix: str = "ZT-") -> list:
+                       only_prefix=("ZT-", "DET-")) -> list:
     """Trả về danh sách {rule, group, count, first, last} cho chữ ký lặp lại."""
     acc = defaultdict(lambda: [0, None, None])
     for v in views:
@@ -378,8 +378,9 @@ def exceptions_yaml(suggestions: list, high_weight: float = 0.7) -> str:
              "# ĐỀ XUẤT — xem xét từng mục; xóa mục nào có thể che giấu hành vi tấn công thật.",
              "overrides:"]
     by_rule = defaultdict(list)
+    by_det = defaultdict(list)
     for s in suggestions:
-        by_rule[s["rule"]].append(s)
+        (by_det if s["rule"].startswith("DET-") else by_rule)[s["rule"]].append(s)
     for rid, items in by_rule.items():
         w = items[0].get("weight")
         lines.append(f"  - override: {rid}")
@@ -391,6 +392,14 @@ def exceptions_yaml(suggestions: list, high_weight: float = 0.7) -> str:
             lines.append("      - " + json.dumps(s["group"], ensure_ascii=False))
     if not by_rule:
         lines[-1] = "overrides: []"
+    if by_det:
+        lines.append("detector_exceptions:")
+        for did, items in by_det.items():
+            lines.append(f"  - id: {did}")
+            lines.append("    except:")
+            for s in items:
+                lines.append(f"      # {s['count']} lần, {iso(s['first'])} .. {iso(s['last'])}")
+                lines.append("      - " + json.dumps(s["group"], ensure_ascii=False))
     return "\n".join(lines) + "\n"
 
 

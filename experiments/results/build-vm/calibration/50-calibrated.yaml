@@ -1,0 +1,28 @@
+# Sinh bởi `ztagent calibrate` (MAP noisy-OR, tiên nghiệm Beta quanh trọng số chuyên gia).
+# kappa=2, số vòng lặp=4000. Mẫu: 92.
+# Đây là ĐỀ XUẤT dựa trên dữ liệu có nhãn của bạn: xem lại trước khi đặt vào rules.d/.
+overrides:
+  - override: ZT-EXE-002
+    weight: 0.90
+    reason: "n_độc_hại=8, n_lành_tính=0, w0=0.50"
+  - override: ZT-EXE-004
+    weight: 0.09
+    reason: "n_độc_hại=7, n_lành_tính=10, w0=0.45"
+  - override: ZT-EXE-007
+    weight: 0.97
+    reason: "n_độc_hại=4, n_lành_tính=0, w0=0.90"
+  - override: ZT-EXE-013
+    weight: 0.66
+    reason: "n_độc_hại=4, n_lành_tính=1, w0=0.30"
+  - override: ZT-FIL-003
+    weight: 0.75
+    reason: "n_độc_hại=16, n_lành_tính=4, w0=0.20"
+  - override: ZT-FIL-006
+    weight: 0.98
+    reason: "n_độc_hại=4, n_lành_tính=0, w0=0.95"
+  - override: ZT-FIL-010
+    weight: 0.93
+    reason: "n_độc_hại=4, n_lành_tính=0, w0=0.80"
+  - override: ZT-FIL-015
+    weight: 0.90
+    reason: "n_độc_hại=4, n_lành_tính=0, w0=0.75"

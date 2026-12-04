@@ -1,0 +1,195 @@
+{
+  "samples": 92,
+  "positives": 75,
+  "kappa": 2.0,
+  "iterations": 4000,
+  "metrics": {
+    "prior": {
+      "n": 92,
+      "log_loss": 0.82962,
+      "brier": 0.29628,
+      "accuracy@0.5": 0.6304
+    },
+    "fitted": {
+      "n": 92,
+      "log_loss": 0.44017,
+      "brier": 0.14203,
+      "accuracy@0.5": 0.837
+    }
+  },
+  "cv": {
+    "folds": 3,
+    "heldout_log_loss": {
+      "2": 0.54475,
+      "5": 0.58588,
+      "10": 0.62848,
+      "20": 0.6773,
+      "50": 0.7391,
+      "100": 0.77513
+    },
+    "best_kappa": 2,
+    "prior_heldout_log_loss": 0.83042
+  },
+  "weights": {
+    "ZT-EXE-001": {
+      "prior": 0.75,
+      "fitted": 0.8356,
+      "support": [
+        2,
+        0
+      ]
+    },
+    "ZT-EXE-002": {
+      "prior": 0.5,
+      "fitted": 0.9,
+      "support": [
+        8,
+        0
+      ]
+    },
+    "ZT-EXE-004": {
+      "prior": 0.45,
+      "fitted": 0.0863,
+      "support": [
+        7,
+        10
+      ]
+    },
+    "ZT-EXE-006": {
+      "prior": 0.95,
+      "fitted": 0.9595,
+      "support": [
+        2,
+        0
+      ]
+    },
+    "ZT-EXE-007": {
+      "prior": 0.9,
+      "fitted": 0.9667,
+      "support": [
+        4,
+        0
+      ]
+    },
+    "ZT-EXE-010": {
+      "prior": 0.6,
+      "fitted": 0.8,
+      "support": [
+        2,
+        0
+      ]
+    },
+    "ZT-EXE-013": {
+      "prior": 0.3,
+      "fitted": 0.6571,
+      "support": [
+        4,
+        1
+      ]
+    },
+    "ZT-EXE-017": {
+      "prior": 0.75,
+      "fitted": 0.7575,
+      "support": [
+        2,
+        0
+      ]
+    },
+    "ZT-FIL-001": {
+      "prior": 0.85,
+      "fitted": 0.9044,
+      "support": [
+        2,
+        0
+      ]
+    },
+    "ZT-FIL-003": {
+      "prior": 0.2,
+      "fitted": 0.7455,
+      "support": [
+        16,
+        4
+      ]
+    },
+    "ZT-FIL-006": {
+      "prior": 0.95,
+      "fitted": 0.98,
+      "support": [
+        4,
+        0
+      ]
+    },
+    "ZT-FIL-008": {
+      "prior": 0.6,
+      "fitted": 0.8,
+      "support": [
+        2,
+        0
+      ]
+    },
+    "ZT-FIL-009": {
+      "prior": 0.6,
+      "fitted": 0.8,
+      "support": [
+        2,
+        0
+      ]
+    },
+    "ZT-FIL-010": {
+      "prior": 0.8,
+      "fitted": 0.9333,
+      "support": [
+        4,
+        0
+      ]
+    },
+    "ZT-FIL-015": {
+      "prior": 0.75,
+      "fitted": 0.9009,
+      "support": [
+        4,
+        0
+      ]
+    },
+    "ZT-FIL-017": {
+      "prior": 0.8,
+      "fitted": 0.8686,
+      "support": [
+        2,
+        0
+      ]
+    },
+    "ZT-KIL-002": {
+      "prior": 0.3,
+      "fitted": 0.65,
+      "support": [
+        2,
+        0
+      ]
+    },
+    "ZT-MEM-001": {
+      "prior": 0.2,
+      "fitted": 0.6,
+      "support": [
+        2,
+        0
+      ]
+    },
+    "ZT-NET-001": {
+      "prior": 0.9,
+      "fitted": 0.9344,
+      "support": [
+        2,
+        0
+      ]
+    },
+    "ZT-PTR-001": {
+      "prior": 0.7,
+      "fitted": 0.85,
+      "support": [
+        2,
+        0
+      ]
+    }
+  }
+}

@@ -223,6 +223,7 @@ class RuleEngine:
         self.specs: dict = {}        # id -> spec gốc, theo thứ tự nạp
         self.overrides: list = []    # [(nguồn, override)]
         self.override_log: list = []
+        self.det_except: dict = {}   # id chỉ báo bộ phát hiện (DET-*) -> [nhóm điều kiện đã biên dịch]
 
     def load_specs(self, specs: list, source: str = "<inline>"):
         for spec in specs or []:
@@ -274,7 +275,7 @@ class RuleEngine:
                 raise ValueError(f"sau khi áp override: {e}") from None
         self.all_rules = {r.id: r for r in built}
         self.rules = [r for r in built if r.enabled]
-        self.override_log = log
+        self.override_log = log + [x for x in self.override_log if "detector except" in x]
         self._index()
 
     def load_paths(self, paths):
@@ -293,10 +294,33 @@ class RuleEngine:
             if isinstance(data, dict):
                 for ov in _as_list(data.get("overrides")):
                     self.add_override(ov, f)
+                for de in _as_list(data.get("detector_exceptions")):
+                    self.add_detector_exception(de, f)
                 data = data.get("rules", [])
             self.load_specs(data, f)
         self._build()
         return files
+
+    def add_detector_exception(self, de: dict, source: str = "<inline>"):
+        """Ngoại lệ cho chỉ báo của bộ phát hiện (không phải rule), vd:
+        ``detector_exceptions: [{id: DET-DLX, except: [{name: [a], parent_name: [bash]}]}]``."""
+        did = de.get("id")
+        if not did or not str(did).startswith("DET-"):
+            raise ValueError(f"{source}: detector_exceptions cần id dạng DET-*")
+        groups = _as_list(de.get("except"))
+        if not groups:
+            raise ValueError(f"{source}: detector_exceptions {did} thiếu except")
+        self.det_except.setdefault(did, []).extend(_compile_group(g) for g in groups)
+        self.override_log.append(f"{source}: {did} <- detector except ({len(groups)})")
+
+    def filter_detectors(self, ev: dict, indicators: list) -> list:
+        out = []
+        for i in indicators:
+            groups = self.det_except.get(i.id)
+            if groups and any(g(ev) for g in groups):
+                continue
+            out.append(i)
+        return out
 
     def weights(self) -> dict:
         """Trọng số hiện hành (sau override) của mọi rule, kể cả rule bị tắt."""
