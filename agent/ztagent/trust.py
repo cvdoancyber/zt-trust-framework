@@ -271,7 +271,7 @@ class TrustEngine:
                 "risk_transient": round(st.r_t, 4), "risk_persistent": round(st.r_p, 4),
                 "risk_anomaly": round(st.r_a, 4)}
 
-    def apply(self, ev: dict, indicators: list, anomaly: float = 0.0) -> dict:
+    def apply(self, ev: dict, indicators: list, anomaly: float = 0.0, only_kinds=None) -> dict:
         t = ev["ts"]
         q, u, base, ctx = self.event_risk(ev, indicators, anomaly)
         r = q + u
@@ -281,6 +281,8 @@ class TrustEngine:
         changes, values, levels = [], {}, {}
         max_w = max((i.weight for i in indicators), default=0.0)
         for kind, key, omega, label in self.targets(ev, max_w):
+            if only_kinds is not None and kind not in only_kinds:
+                continue
             st = self._get(kind, key, t, label)
             st.decay_to(t, self.lam[kind])
             if r > 0:

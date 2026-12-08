@@ -82,8 +82,15 @@ DEFAULTS: dict = {
         "file": "baseline.json",
         "save_seconds": 300,
         "emit_novelty_alerts": True,
-        "novelty_alert_min": 1.0,
+        "novelty_alert_min": 0.8,
         "novelty_min_count": 1,
+        "scorer": "binary",                  # binary | rarity
+        "rarity": {"full_score_p0": 0.005, "rare_count": 2, "min_score": 0.2},
+        "window": {"enabled": False, "seconds": 60, "min_events": 3, "min_train_windows": 64,
+                   "max_train_windows": 20000, "trees": 100, "sample_size": 256,
+                   "threshold_quantile": 0.99, "envelope_z0": 4.0, "envelope_z1": 8.0,
+                   "rare_event_min": 0.5, "alert_min": 0.5,
+                   "seed": 7, "file": "anomaly_model.json"},
     },
     "detectors": {
         "priv_fallback": "auto",        # auto | on | off (phát hiện chuyển euid ở user space)

@@ -1,0 +1,32 @@
+{"technique":"benign","scenario":"benign","start":1796739460.532169453,"end":1796740189.856326346,"host":"vm"}
+{"technique":"T1003.008","scenario":"shadow_read","start":1796740219.886293586,"end":1796740219.899771989,"host":"vm"}
+{"technique":"T1059.004","scenario":"reverse_shell","start":1796740228.913644558,"end":1796740230.924922593,"host":"vm"}
+{"technique":"T1105","scenario":"download_exec","start":1796740239.943183085,"end":1796740239.954955809,"host":"vm"}
+{"technique":"T1505.003","scenario":"webshell","start":1796740247.974285711,"end":1796740247.999677838,"host":"vm"}
+{"technique":"T1548.001","scenario":"suid","start":1796740256.013314169,"end":1796740256.025276371,"host":"vm"}
+{"technique":"T1053.003","scenario":"cron","start":1796740264.040961986,"end":1796740264.043049113,"host":"vm"}
+{"technique":"T1098.004","scenario":"ssh_keys","start":1796740273.066778205,"end":1796740273.069200781,"host":"vm"}
+{"technique": "T1620", "scenario": "memfd_exec", "start": 1796740281.0980396, "end": 1796740281.1009078, "host": "vm"}
+{"technique": "T1055.008", "scenario": "ptrace", "start": 1796740289.6363769, "end": 1796740289.6375864, "host": "vm"}
+{"technique": "T1046", "scenario": "port_scan", "start": 1796740297.6695518, "end": 1796740297.67112, "host": "vm"}
+{"technique":"T1070.002","scenario":"log_clear","start":1796740305.688888158,"end":1796740305.693573046,"host":"vm"}
+{"technique":"T1070.003","scenario":"history","start":1796740313.706175062,"end":1796740313.709579366,"host":"vm"}
+{"technique":"T1136.001","scenario":"account","start":1796740337.751062005,"end":1796740337.768896607,"host":"vm"}
+{"technique":"T1543.002","scenario":"systemd","start":1796740346.799237921,"end":1796740346.801376453,"host":"vm"}
+{"technique":"T1574.006","scenario":"preload","start":1796740355.820611591,"end":1796740355.822273981,"host":"vm"}
+{"technique":"T1003.008","scenario":"shadow_read","start":1796740363.837332307,"end":1796740363.852175798,"host":"vm"}
+{"technique":"T1059.004","scenario":"reverse_shell","start":1796740372.867304699,"end":1796740374.878691915,"host":"vm"}
+{"technique":"T1105","scenario":"download_exec","start":1796740383.896244179,"end":1796740383.909826823,"host":"vm"}
+{"technique":"T1505.003","scenario":"webshell","start":1796740391.928856500,"end":1796740391.948765584,"host":"vm"}
+{"technique":"T1548.001","scenario":"suid","start":1796740399.960702277,"end":1796740399.970929085,"host":"vm"}
+{"technique":"T1053.003","scenario":"cron","start":1796740407.986382505,"end":1796740407.988024556,"host":"vm"}
+{"technique":"T1098.004","scenario":"ssh_keys","start":1796740417.013823812,"end":1796740417.015463795,"host":"vm"}
+{"technique": "T1620", "scenario": "memfd_exec", "start": 1796740425.043151, "end": 1796740425.045767, "host": "vm"}
+{"technique": "T1055.008", "scenario": "ptrace", "start": 1796740433.5737562, "end": 1796740433.5747786, "host": "vm"}
+{"technique": "T1046", "scenario": "port_scan", "start": 1796740441.602064, "end": 1796740441.6035643, "host": "vm"}
+{"technique":"T1070.002","scenario":"log_clear","start":1796740449.620330958,"end":1796740449.624929060,"host":"vm"}
+{"technique":"T1070.003","scenario":"history","start":1796740457.635991766,"end":1796740457.639051705,"host":"vm"}
+{"technique":"T1136.001","scenario":"account","start":1796740481.674944993,"end":1796740481.689326024,"host":"vm"}
+{"technique":"T1543.002","scenario":"systemd","start":1796740490.719610654,"end":1796740490.721319293,"host":"vm"}
+{"technique":"T1574.006","scenario":"preload","start":1796740499.740540408,"end":1796740499.742050192,"host":"vm"}
+{"technique":"benign","scenario":"benign","start":1796740189.870014719,"end":1796740560.475371823,"host":"vm"}

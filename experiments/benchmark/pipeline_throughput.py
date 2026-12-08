@@ -58,12 +58,18 @@ def gen(n, seed=7, t0=1_800_000_000.0):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--events", type=int, default=200000)
+    ap.add_argument("--scorer", default="", help="binary | rarity (mặc định theo YAML)")
+    ap.add_argument("--no-window", action="store_true", help="tắt điểm bất thường theo cửa sổ")
     ap.add_argument("--profile", action="store_true")
     ap.add_argument("--json", default="")
     a = ap.parse_args()
     cfg = load_config(os.path.join(HERE, "..", "..", "agent", "config", "ztagent.yaml"), [])
     cfg["agent"]["rules_paths"] = [os.path.join(HERE, "..", "..", "agent", "rules")]
     cfg["baseline"]["learning_hours"] = 0
+    if a.scorer:
+        cfg["baseline"]["scorer"] = a.scorer
+    if a.no_window:
+        cfg["baseline"]["window"]["enabled"] = False
     evs = gen(a.events)
     with tempfile.TemporaryDirectory() as d:
         agent = Agent(cfg, live=False, log_dir=d, state_dir="", start_ts=evs[0]["ts"])

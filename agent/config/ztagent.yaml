@@ -134,8 +134,28 @@ baseline:
   file: baseline.json
   save_seconds: 300
   emit_novelty_alerts: true
-  novelty_alert_min: 1.0            # chỉ phát cảnh báo cho cặp hành vi chưa từng thấy
-  novelty_min_count: 1              # a = 1 nếu số lần đã thấy < giá trị này
+  novelty_alert_min: 0.8            # phát cảnh báo khi điểm bất thường cấp sự kiện >= giá trị này
+  novelty_min_count: 1              # (scorer binary) a = 1 nếu số lần đã thấy < giá trị này
+  scorer: rarity                    # binary | rarity (Good–Turing, xem ztagent/anomaly.py)
+  rarity:
+    full_score_p0: 0.005            # a = min(1, ln(1/P0) / ln(1/p)): P0 <= p thì điểm đạt 1
+    rare_count: 2                   # mục đã thấy >= k lần thì không còn được coi là hiếm
+    min_score: 0.2                  # điểm nhỏ hơn coi như 0 (ngữ cảnh mới hoàn toàn cho ~0,13)
+  window:                           # điểm bất thường theo cửa sổ hành vi (rừng cô lập)
+    enabled: true
+    seconds: 60                     # mỗi chương trình (tên|uid) và mỗi người dùng một cửa sổ
+    min_events: 3                   # cửa sổ ít sự kiện hơn không được học/chấm điểm
+    min_train_windows: 64           # số cửa sổ tối thiểu trong pha học để huấn luyện
+    max_train_windows: 20000        # lấy mẫu hồ chứa khi vượt quá
+    trees: 100
+    sample_size: 256
+    threshold_quantile: 0.99        # s_q; a_if = clip(2 (s - s_q) / (1 - s_q), 0, 1)
+    envelope_z0: 4.0                # a_env = clip((max z - z0) / (z1 - z0), 0, 1), z theo median/MAD
+    envelope_z1: 8.0
+    rare_event_min: 0.5             # sự kiện có điểm cặp >= giá trị này được đếm là "hiếm"
+    alert_min: 0.5                  # phát cảnh báo cho cửa sổ có a >= giá trị này
+    seed: 7
+    file: anomaly_model.json        # trong state_dir
 
 detectors:
   priv_fallback: auto               # nhân không có kprobe/fentry commit_creds -> phát hiện chuyển euid ở user space

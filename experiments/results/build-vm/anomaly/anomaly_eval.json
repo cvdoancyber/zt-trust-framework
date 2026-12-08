@@ -1,0 +1,132 @@
+{
+  "note": "Đo trên VM dựng (Firecracker, Linux 6.18) với tải lành tính tổng hợp và kịch bản tấn công lab; không phải số liệu lab luận văn.",
+  "events": 4028,
+  "learn_seconds": 730.2,
+  "eval_seconds": 380.6,
+  "attack_steps": 30,
+  "window_seconds": 20,
+  "min_train_windows": 30,
+  "attack_processes": 330,
+  "results": {
+    "A_rules": {
+      "config": "binary",
+      "rules": true,
+      "steps": 30,
+      "steps_detected_any": 30,
+      "steps_detected_by_anomaly": 10,
+      "benign_hours": 0.1057,
+      "benign_alerts_per_hour": 227.0,
+      "benign_anomaly_alerts_per_hour": 28.4,
+      "window_models": {
+        "prog": false,
+        "user": false
+      },
+      "window_train_windows": {
+        "prog": 0,
+        "user": 0
+      }
+    },
+    "A_no_rules": {
+      "config": "binary",
+      "rules": false,
+      "steps": 30,
+      "steps_detected_any": 13,
+      "steps_detected_by_anomaly": 13,
+      "benign_hours": 0.1057,
+      "benign_alerts_per_hour": 28.4,
+      "benign_anomaly_alerts_per_hour": 28.4,
+      "window_models": {
+        "prog": false,
+        "user": false
+      },
+      "window_train_windows": {
+        "prog": 0,
+        "user": 0
+      },
+      "event_auc": 0.5121,
+      "event_pos": 862,
+      "event_neg": 500
+    },
+    "B_rules": {
+      "config": "rarity",
+      "rules": true,
+      "steps": 30,
+      "steps_detected_any": 30,
+      "steps_detected_by_anomaly": 9,
+      "benign_hours": 0.1057,
+      "benign_alerts_per_hour": 217.5,
+      "benign_anomaly_alerts_per_hour": 18.9,
+      "window_models": {
+        "prog": false,
+        "user": false
+      },
+      "window_train_windows": {
+        "prog": 0,
+        "user": 0
+      }
+    },
+    "B_no_rules": {
+      "config": "rarity",
+      "rules": false,
+      "steps": 30,
+      "steps_detected_any": 10,
+      "steps_detected_by_anomaly": 10,
+      "benign_hours": 0.1057,
+      "benign_alerts_per_hour": 18.9,
+      "benign_anomaly_alerts_per_hour": 18.9,
+      "window_models": {
+        "prog": false,
+        "user": false
+      },
+      "window_train_windows": {
+        "prog": 0,
+        "user": 0
+      },
+      "event_auc": 0.5158,
+      "event_pos": 862,
+      "event_neg": 500
+    },
+    "C_rules": {
+      "config": "rarity+window",
+      "rules": true,
+      "steps": 30,
+      "steps_detected_any": 30,
+      "steps_detected_by_anomaly": 24,
+      "benign_hours": 0.1057,
+      "benign_alerts_per_hour": 236.5,
+      "benign_anomaly_alerts_per_hour": 37.8,
+      "window_models": {
+        "prog": true,
+        "user": true
+      },
+      "window_train_windows": {
+        "prog": 128,
+        "user": 35
+      }
+    },
+    "C_no_rules": {
+      "config": "rarity+window",
+      "rules": false,
+      "steps": 30,
+      "steps_detected_any": 19,
+      "steps_detected_by_anomaly": 19,
+      "benign_hours": 0.1057,
+      "benign_alerts_per_hour": 37.8,
+      "benign_anomaly_alerts_per_hour": 37.8,
+      "window_models": {
+        "prog": true,
+        "user": true
+      },
+      "window_train_windows": {
+        "prog": 128,
+        "user": 35
+      },
+      "event_auc": 0.5158,
+      "event_pos": 862,
+      "event_neg": 500,
+      "window_auc": 0.9357,
+      "windows_pos": 117,
+      "windows_neg": 54
+    }
+  }
+}

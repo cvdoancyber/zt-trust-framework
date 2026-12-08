@@ -243,6 +243,38 @@ DaemonSet dùng `hostPID` (PID của nút để tự lọc sự kiện), `hostNe
 `/var/log/ztagent` của nút cho Wazuh agent đọc. Các manifest mới được kiểm tra cú pháp; cần chạy thử
 trên cụm lab trước khi dùng.
 
+### 6.9. Điểm bất thường học máy
+
+Mặc định `baseline.scorer: rarity` và `baseline.window.enabled: true`:
+
+* **Cấp sự kiện (Good–Turing):** mỗi cặp hành vi (cha > con, tiến trình > nhóm cổng, tiến trình >
+  tệp được giám sát) được chấm theo độ bất ngờ của việc ngữ cảnh sinh ra hành vi mới. Dịch vụ vốn
+  chỉ làm vài việc quen thuộc mà đột nhiên chạy `/bin/sh` cho điểm gần 1; shell tương tác vốn hay
+  chạy lệnh mới cho điểm thấp.
+* **Cấp cửa sổ (rừng cô lập):** mỗi chương trình (tên|uid) và mỗi người dùng được gom thành cửa
+  sổ 60 s gồm 13 đặc trưng; mô hình học trên các cửa sổ của pha học (`learning_hours`, tối thiểu
+  `min_train_windows` cửa sổ) và lưu ở `state_dir/anomaly_model.json`. Nhật ký agent ghi
+  `anomaly_model_trained` khi huấn luyện xong.
+
+Cảnh báo do bất thường có `zt.reason = ANOMALY`; cảnh báo cửa sổ có thêm `zt.anomaly_window`
+(điểm, ngưỡng, hai đặc trưng lệch nhiều nhất), cảnh báo cặp hành vi có `zt.anomaly_pairs`. Riêng
+điểm bất thường không thể hạ Trust Score dưới khoảng 83,5 (trần `anomaly_cap`), nên mô hình học máy
+chỉ khuếch đại bằng chứng chứ không tự cô lập máy. Muốn quay về cách cũ: `scorer: binary`,
+`window.enabled: false`.
+
+Đánh giá trên lab bằng dữ liệu thật:
+
+```bash
+sudo python3 experiments/anomaly/capture_events.py --out /tmp/events.jsonl &   # ghi sự kiện thô
+DURATION=120 bash experiments/benign/run_benign.sh                           # pha học
+sudo ZT_LAB=1 REPEAT=3 bash experiments/attacks/run_all.sh                   # pha đánh giá
+python3 experiments/anomaly/evaluate_anomaly.py --events /tmp/events.jsonl \
+    --gt /var/log/zt-groundtruth.jsonl --phases phases.txt --out results/anomaly
+```
+
+`phases.txt` gồm hai dòng `learn_start <epoch>` và `eval_start <epoch>` (thời điểm bắt đầu pha
+đánh giá); `experiments/anomaly/` có script mẫu.
+
 ## 7. Xử lý sự cố
 
 | Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |

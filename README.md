@@ -18,7 +18,8 @@ Framework biến telemetry nhân Linux (eBPF) thành **Trust Score liên tục**
  └─────────────┬──────────────┘
                ▼
  ┌────────────────────────────┐  64 rule MITRE ATT&CK (+ overlay rules.d) + 4 bộ phát hiện chuỗi
- │ Module Trust Score         │  + baseline; r = min(1, c·noisyOR(w)) + c·η·a; R suy giảm mũ;
+ │ Module Trust Score         │  + điểm bất thường học máy (Good–Turing, rừng cô lập theo cửa sổ);
+ │                            │  r = min(1, c·noisyOR(w)) + c·η·a; R suy giảm mũ;
  └─────────────┬──────────────┘  T = 100·P·e^(−βR); ALLOW ≥80 > MONITOR ≥60 > RESTRICT ≥40 > ISOLATE
                ▼
  ┌────────────────────────────┐  /var/log/ztagent/alerts.json (NDJSON, ECS, chuỗi HMAC zt.chain)
@@ -34,15 +35,16 @@ Framework biến telemetry nhân Linux (eBPF) thành **Trust Score liên tục**
 
 | Thư mục | Nội dung |
 | --- | --- |
-| `agent/ztagent/` | Agent Python. Cảm biến: `bpf/sensors.bpf.c` (dùng chung cho hai backend), `bpf/zt_native.h`, `bpf/vmlinux_zt.h`, `bpf/sensors.bpf.o` (dựng sẵn), `bpfload.py` (bộ nạp native), `btf.py` (phân tích BTF + CO-RE), `sensor_native.py`, `sensor_bcc.py`, `sensor_common.py`, `selftest.py`. Đánh giá: `proctree.py`, `container.py`, `rules.py`, `detectors.py`, `baseline.py`, `trust.py`, `posture.py`, `calib.py`. Đầu ra/PEP: `output.py`, `integrity.py`, `api.py`, `response.py` |
+| `agent/ztagent/` | Agent Python. Cảm biến: `bpf/sensors.bpf.c` (dùng chung cho hai backend), `bpf/zt_native.h`, `bpf/vmlinux_zt.h`, `bpf/sensors.bpf.o` (dựng sẵn), `bpfload.py` (bộ nạp native), `btf.py` (phân tích BTF + CO-RE), `sensor_native.py`, `sensor_bcc.py`, `sensor_common.py`, `selftest.py`. Đánh giá: `proctree.py`, `container.py`, `rules.py`, `detectors.py`, `baseline.py`, `anomaly.py` (điểm bất thường học máy), `trust.py`, `posture.py`, `calib.py`. Đầu ra/PEP: `output.py`, `integrity.py`, `api.py`, `response.py` |
 | `agent/config/ztagent.yaml` | Cấu hình đầy đủ|
 | `agent/rules/default.yaml` | 64 rule ánh xạ MITRE ATT&CK; overlay `rules.d/*.yaml` (overrides, detector_exceptions) |
-| `agent/tests/` | 94 ca kiểm thử (mô hình toán, rule, đầu-cuối, API, BTF/CO-RE trên nhân thật, container, chuỗi HMAC, hiệu chỉnh, tương đương tối ưu) |
+| `agent/tests/` | 103 ca kiểm thử (mô hình toán, rule, đầu-cuối, API, BTF/CO-RE trên nhân thật, container, chuỗi HMAC, hiệu chỉnh, điểm bất thường học máy, tương đương tối ưu) |
 | `agent/tools/gen_vmlinux_zt.py` | Sinh `vmlinux_zt.h` tối giản cho biên dịch CO-RE |
 | `siem/wazuh/`, `siem/elastic/` | Rule, cấu hình manager/agent, Active Response; Filebeat, ingest pipeline, rule Elastic |
 | `deploy/` | `install.sh` (`--backend native\|bcc`), unit systemd, PAM (`zt-pam-check`), `k8s/` (Dockerfile + DaemonSet) |
 | `experiments/attacks/`, `benign/` | 17 kịch bản ATT&CK an toàn cho lab (ZT_LAB=1) + ground truth; tải hợp lệ |
 | `experiments/benchmark/` | `bench.c` + so sánh overhead; `pipeline_throughput.py`; `dedup_effect.py` |
+| `experiments/anomaly/` | `capture_events.py` (ghi luồng sự kiện thô), `evaluate_anomaly.py` (so sánh điểm nhị phân / Good–Turing / rừng cô lập) |
 | `experiments/calibration/` | `run_calibration.sh` (quy trình lab), `synthetic_recovery.py` (kiểm chứng bộ ước lượng, MÔ PHỎNG) |
 | `experiments/analysis/`, `simulation/` | TPR, MTTD, FP/giờ, độ trễ SIEM; mô phỏng và phân tích độ nhạy |
 | `experiments/results/build-vm/` | Kết quả đo trên VM dựng (không phải lab luận văn) — xem README trong thư mục |
@@ -81,7 +83,7 @@ Kubernetes: `deploy/k8s/` (ảnh không cần BCC/clang/headers). Hiệu chỉnh
 | w_i | trọng số chỉ báo (rule/bộ phát hiện), hiệu chỉnh được bằng `ztagent calibrate` | 0.05–1.0 |
 | B = 1 − Π(1 − w_i) | kết hợp noisy-OR các chỉ báo của một sự kiện | |
 | c | hệ số ngữ cảnh (dịch vụ mạng ×1.5, trình quản lý gói ×0.3, quản trị viên ×0.5…) | [0.1, 2] |
-| a, η, A_max | điểm mới lạ (baseline), trọng số, trần rủi ro bất thường | η = 0.1, A_max = 0.3 |
+| a, η, A_max | điểm bất thường ∈ [0, 1] (Good–Turing cấp sự kiện; rừng cô lập + bao bền vững theo cửa sổ 60 s), trọng số, trần rủi ro bất thường | η = 0.1, A_max = 0.3 |
 | h | chu kỳ bán rã rủi ro tạm thời (tiến trình / người dùng / nút / container) | 15 / 60 / 60 / 30 phút |
 | ω | hệ số lan truyền tới người dùng / nút / container (nút ×0.5 từ phiên tương tác hoặc container khi w < w_crit) | 1 / 1 / 0.8 |
 | ρ | tỷ lệ rủi ro bền vững của chỉ báo nghiêm trọng (chỉ xóa khi SOC xác nhận) | 0.5 |

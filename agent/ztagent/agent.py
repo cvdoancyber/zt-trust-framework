@@ -15,6 +15,7 @@ import os
 import threading
 import time
 
+from .anomaly import WindowAnomaly
 from .baseline import Baseline
 from .detectors import DetectorSet, PrivTracker
 from .events import normalize
@@ -44,6 +45,8 @@ class Agent:
         self.rule_files = self.rules.load_paths(cfg["agent"]["rules_paths"])
         self.detectors = DetectorSet(cfg)
         self.baseline = Baseline(cfg, self.state_dir, start_ts)
+        self.windows = WindowAnomaly(cfg, self.state_dir)
+        self.window_alert_min = float((cfg["baseline"].get("window") or {}).get("alert_min", 0.5))
         self.trust = TrustEngine(cfg, self.hostname)
         self.posture = Posture(cfg, live=live)
         self.output = Output(cfg, self.hostname, log_dir)
@@ -89,6 +92,7 @@ class Agent:
         t = t or time.time()
         with self.lock:
             self.baseline.save()
+            self.windows.save()
             self.output.write(self.output.agent_record(t, "stopped", {"stats": self._stats_view()}))
             self.output.close()
 
@@ -132,6 +136,9 @@ class Agent:
             indicators = self._damp_repeats(ev, indicators)
             anomaly = self.baseline.novelty(ev)
             self.baseline.update(ev, bool(indicators))
+            learning = self.baseline.learning(ev["ts"])
+            for w in self.windows.observe(ev, anomaly, learning):
+                records += self._apply_window(w)
 
             if self.sensor is not None and ev.get("path", "").startswith("/etc/passwd") and \
                     (ev["type"] == "rename" or "write" in ev.get("access", [])):
@@ -142,6 +149,11 @@ class Agent:
             res = self.trust.apply(ev, indicators, anomaly)
             if indicators or (self.emit_novelty and anomaly >= self.novelty_alert_min):
                 rec = self.output.alert_record(ev, indicators, res)
+                if anomaly > 0 and self.baseline.rarity is not None:
+                    rec["zt"]["anomaly_pairs"] = [
+                        f"{x['context']}>{x['item']} (a={x['score']}, n={x['n_context']}, "
+                        f"N1={x['singletons']}, seen={x['seen']})"
+                        for x in self.baseline.explain(ev) if x["score"] > 0]
                 self.output.write(rec)
                 records.append(rec)
                 self.stats["alerts"] += 1
@@ -179,6 +191,34 @@ class Agent:
             cutoff = t - self.repeat_window
             self._seen_tech = {k: v for k, v in self._seen_tech.items() if v >= cutoff}
         return out
+
+    def _apply_window(self, w: dict) -> list:
+        """Rủi ro bất thường của một cửa sổ hành vi: cộng một lần vào R^A của thực thể.
+
+        Cửa sổ chương trình tác động lên tiến trình cuối cùng của chương trình đó, container,
+        người dùng và nút; cửa sổ người dùng chỉ tác động lên người dùng và nút.
+        """
+        last = w.get("last_ev")
+        if not last:
+            return []
+        ev = dict(last)
+        ev.update(type="behavior_window", ts=float(w["end"]))
+        kinds = {"process", "container", "user", "host"} if w["kind"] == "prog" else {"user", "host"}
+        res = self.trust.apply(ev, [], float(w["a"]), only_kinds=kinds)
+        recs = []
+        if w["a"] >= self.window_alert_min:
+            rec = self.output.alert_record(ev, [], res)
+            rec["zt"]["anomaly_window"] = {
+                "entity_kind": w["kind"], "entity": w["entity"], "score": w["s"],
+                "threshold": w["s_q"], "a": w["a"], "start": round(float(w["start"]), 3),
+                "end": round(float(w["end"]), 3), "events": w["n_events"],
+                "pids": [int(x) for x in w.get("pids", [])],
+                "top": [f"{x['feature']}={x['value']} (z={x['z']})" for x in w["top"]]}
+            self.output.write(rec)
+            recs.append(rec)
+            self.stats["alerts"] += 1
+        recs += self._handle_changes(res["changes"], ev)
+        return recs
 
     def _handle_changes(self, changes: list, ev: dict | None) -> list:
         out = []
@@ -224,6 +264,12 @@ class Agent:
                 self._last["posture"] = t
             changes = self.trust.tick(t)
             out += self._handle_changes(changes, None)
+            learning = self.baseline.learning(t)
+            for kind, n in self.windows.maybe_fit(learning):
+                self.output.write(self.output.agent_record(t, "anomaly_model_trained",
+                                                           {"entity_kind": kind, "windows": n}))
+            for w in self.windows.flush(t, learning):
+                out += self._apply_window(w)
             if force_heartbeat or t - self._last["heartbeat"] >= self.hb_s:
                 snap = self.trust.snapshot(t)
                 rec = self.output.heartbeat_record(t, snap, self._stats_view(),
@@ -233,6 +279,7 @@ class Agent:
                 self._last["heartbeat"] = t
             if t - self._last["baseline"] >= self.bl_save_s:
                 self.baseline.save()
+                self.windows.save()
                 self._last["baseline"] = t
             if t - self._last["gc"] >= 30:
                 self.proctree.gc(t)

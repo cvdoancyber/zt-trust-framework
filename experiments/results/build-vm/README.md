@@ -106,3 +106,35 @@ bộ nhớ thường trú của agent đầy đủ là ~50 MB.
 
 `experiments/benchmark/pipeline_throughput.py` (100 000 sự kiện tổng hợp, 1 lõi):
 22 049 → ~54 000 sự kiện/s sau tối ưu (glob biên dịch, PortScan tăng dần, cache `classify_ip`).
+
+## 10. Điểm bất thường học máy (`anomaly/`)
+
+Ngày 2026-12-08, VM dựng như trên. `experiments/anomaly/run_capture.sh`: ghi 4 028 sự kiện thô
+(`events.jsonl.gz`); pha học 730 s tải lành tính tổng hợp, pha đánh giá 381 s gồm tải lành tính
+nền và 2 lượt kịch bản tấn công (30 bước, 15 kỹ thuật; T1547.006 và T1562.001 không chạy được trên
+VM). Nhãn theo cây tiến trình: script trong `experiments/attacks` và mọi hậu duệ (330 tiến trình)
+là "tấn công", còn lại là "lành tính". Đánh giá ngoại tuyến bằng replay
+(`evaluate_anomaly.py`, cửa sổ 20 s, tối thiểu 30 cửa sổ học):
+
+| Cấu hình | Bước phát hiện (có rule) | Bước phát hiện chỉ nhờ bất thường (tắt rule) | Cảnh báo bất thường lành tính / giờ | AUC |
+|---|---|---|---|---|
+| A — điểm nhị phân (bản trước) | 30/30 | 13/30 | 28,4 | sự kiện 0,51 |
+| B — Good–Turing | 30/30 | 10/30 | 18,9 | sự kiện 0,52 |
+| C — Good–Turing + rừng cô lập | 30/30 | 19/30 | 37,8 | cửa sổ 0,94 |
+
+Rừng cô lập học trên 128 cửa sổ chương trình và 35 cửa sổ người dùng. Đọc kết quả:
+
+* Ở cấp cửa sổ, mô hình tách rõ hành vi tấn công khỏi hành vi lành tính (AUC 0,94) và nâng số
+  bước phát hiện được khi không có rule từ 13 lên 19/30.
+* Ở cấp sự kiện, cả hai cách chấm điểm gần như không tách được (AUC ≈ 0,5): phần lớn sự kiện của
+  kịch bản tấn công là lệnh thông dụng đã gặp trong pha học. Good–Turing giảm cảnh báo lành tính
+  khoảng một phần ba (28,4 → 18,9/giờ) nhưng phát hiện ít bước hơn (13 → 10), vì nó cố ý hạ điểm
+  của hành vi mới trong ngữ cảnh "mở" như shell.
+* Thời gian lành tính chỉ 0,106 giờ (4 cảnh báo bất thường ở cấu hình C), tải lành tính là vòng
+  lặp tổng hợp: tần suất trên giờ không đại diện cho máy thật. Cần pha học nhiều giờ trên lab.
+* Thông lượng user space cùng ngày, cùng máy (100 000 sự kiện tổng hợp): nhị phân 37 102 → Good–
+  Turing 32 132 → Good–Turing + rừng cô lập 30 702 sự kiện/s (−17 %). Mức thấp hơn số 54 000
+  ở mục 9 chủ yếu do chuỗi HMAC bật mặc định từ sau lần đo đó.
+
+Tái lập: `gunzip -k anomaly/events.jsonl.gz` rồi
+`python3 experiments/anomaly/evaluate_anomaly.py --events anomaly/events.jsonl --gt anomaly/groundtruth.jsonl --phases anomaly/phases.txt --out /tmp/out`.

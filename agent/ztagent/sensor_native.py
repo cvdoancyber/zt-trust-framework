@@ -52,7 +52,10 @@ def build_object(out: str = OBJ, src: str = SRC, clang: str = "clang") -> str:
     if exe is None:
         raise RuntimeError("không có clang để biên dịch sensors.bpf.c (apt install clang)")
     tmp = out + ".tmp"
+    # đường dẫn tương đối trong thông tin gỡ lỗi/BTF: đối tượng không phụ thuộc thư mục build
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(src))))
     cmd = [exe, "-O2", "-g", "-target", "bpf", "-D__TARGET_ARCH_x86", "-DZT_NATIVE",
+           f"-fdebug-prefix-map={root}=.", f"-ffile-prefix-map={root}=.",
            "-I", BPF_DIR, "-Wall", "-Wno-unused-function", "-c", src, "-o", tmp]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
