@@ -93,9 +93,15 @@ của tracepoint syscall vào khoảng 100–200 ns mỗi lời gọi `open`. CP
 ## 7. Toàn vẹn nhật ký (`integrity/`)
 
 `ztagent verify-log` trên `lab-run/alerts.json`: 170 bản ghi, 1 epoch, 0 lỗi
-(`verify_original.txt`). Bản sửa thử (đổi `risk`/`severity` của bản ghi 2, xóa bản ghi 60):
-phát hiện cả MAC sai và đứt chuỗi (`verify_tampered.txt`). Khóa HMAC của lần chạy thử là khóa
-dùng một lần, không đưa vào kho mã.
+(`verify_original.txt`, chạy trên bản gốc ngay sau khi đo). Bản sửa thử (đổi `risk`/`severity`
+của bản ghi 2, xóa bản ghi 60): phát hiện cả MAC sai và đứt chuỗi (`verify_tampered.txt`). Khóa
+HMAC của lần chạy thử là khóa dùng một lần, không đưa vào kho mã.
+
+Bản `lab-run/alerts.json` trong kho đã được ẩn danh hóa sau khi đo: tên tài khoản và tên tiến trình
+của máy dựng trong `zt.lineage` và `process.command_line` được thay bằng `ztlab` (94 bản ghi). Vì
+nội dung đổi nên MAC của các bản ghi này không còn khớp; kết quả `verify-log` ở trên là của bản gốc.
+Các kết quả khác dùng tệp này không đổi: chạy lại `ztagent calibrate` (3-fold) trên bản ẩn danh cho
+đúng báo cáo trong `calibration/`.
 
 ## 8. Bộ nhớ (`lab-run/memory.json`)
 
@@ -138,3 +144,5 @@ Rừng cô lập học trên 128 cửa sổ chương trình và 35 cửa sổ ng
 
 Tái lập: `gunzip -k anomaly/events.jsonl.gz` rồi
 `python3 experiments/anomaly/evaluate_anomaly.py --events anomaly/events.jsonl --gt anomaly/groundtruth.jsonl --phases anomaly/phases.txt --out /tmp/out`.
+Đường dẫn thư mục home của máy dựng trong `events.jsonl.gz` được ẩn danh hóa thành `/home/ztlab`;
+chạy lại lệnh trên cho đúng `anomaly_eval.json`.
